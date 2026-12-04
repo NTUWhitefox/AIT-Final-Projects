@@ -27,6 +27,7 @@ public static class RideRecoveryBatch
     static Vector2 pointer;
     static InputDevice xrController;
     static Vector3 vrPointerPosition;
+    static float vrScrollStart;
     static string[] vrProfilesBefore;
     static int phase;
     static double since, began;
@@ -59,7 +60,7 @@ public static class RideRecoveryBatch
         try
         {
             FirstRideValidation.RunModelChecks(); results.Add("PASS native Unity model/profile checks");
-            EditorSceneManager.OpenScene(FirstRideSceneBuilder.ScenePath);
+            OpenFirstRide();
             var s = UnityEngine.Object.FindFirstObjectByType<RideTestSession>();
             RideLaunchRequest.Mode = RideDisplayMode.Desktop; Invoke(s, "Awake");
             keyboard = InputSystem.AddDevice<Keyboard>("RecoveryTestKeyboard"); Invoke(s, "Update");
@@ -69,11 +70,11 @@ public static class RideRecoveryBatch
             Check(s.Running && s.Calibrated, "actual Start button starts Desktop and centers automatically: " + s.Status);
             Check(!s.SetupUI.IsOpen, "successful Start closes menu");
             s.SetupUI.Open(); Check(!s.Running && s.SetupUI.IsOpen, "opening the menu pauses riding and shows controls"); Invoke(s, "Update");
-            Click(s, "Tab1"); float eye = s.Settings.seatedEyePosition.y; Click(s, "EyeHeightPlus");
+            Click(s, "Settings"); float eye = s.Settings.seatedEyePosition.y; Click(s, "EyeHeightPlus");
             Check(Mathf.Abs(s.Settings.seatedEyePosition.y - eye - .02f) < .001f && s.Calibrated, "eye-height button applies and centers immediately");
             Check(Vector3.Distance(s.vehicleRoot.InverseTransformPoint(s.headCamera.transform.position), s.Settings.seatedEyePosition) < .001f,
                 "camera reaches the adjusted eye position");
-            Click(s, "Tab3"); var before = RideSettingsProfiles.Names(); Click(s, "NewProfile");
+            var before = RideSettingsProfiles.Names(); Click(s, "NewProfile");
             string name = RideSettingsProfiles.Names().Except(before).Single(); string path = RideSettingsProfiles.ProfilePath(name);
             float saved = s.Settings.seatedEyePosition.y;
             s.Settings.seatedEyePosition += Vector3.up * .02f; Click(s, "LoadProfile");
@@ -94,8 +95,7 @@ public static class RideRecoveryBatch
             RideSettingsProfiles.Rename(renamed, renamed.ToUpperInvariant());
             RideSettingsProfiles.Rename(renamed.ToUpperInvariant(), name);
             Check(File.ReadAllBytes(path).SequenceEqual(savedBytes), "case-only Windows rename and rename-back preserve the profile");
-            Click(s, "DeleteProfile"); Check(File.Exists(path), "delete requires the second deliberate selection");
-            Click(s, "DeleteProfile"); Check(!File.Exists(path), "profile deletion removes the selected file");
+            RideSettingsProfiles.Delete(name); Check(!File.Exists(path), "profile manager deletion removes the selected file");
             bool rejected = false; try { RideSettingsProfiles.Delete("../escape"); } catch (ArgumentException) { rejected = true; }
             Check(rejected, "delete rejects a path outside the profiles directory");
             s.Display.Configure(s, RideDisplayMode.VR); Invoke(s.Display, "RefreshAvailability", false);
@@ -135,9 +135,17 @@ public static class RideRecoveryBatch
         UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline = null;
         QualitySettings.renderPipeline = null;
         SessionState.SetBool(Active, true);
-        EditorSceneManager.OpenScene(FirstRideSceneBuilder.ScenePath);
+        OpenFirstRide();
         FirstRideLaunch.Prepare(RideDisplayMode.Desktop);
         EditorApplication.isPlaying = true;
+    }
+    static void OpenFirstRide()
+    {
+        var path = FirstRideSceneBuilder.ScenePath;
+        if (!File.Exists(path))
+            path = AssetDatabase.FindAssets("FirstRideTest t:Scene").Select(AssetDatabase.GUIDToAssetPath)
+                .Single(asset => Path.GetFileName(asset) == "FirstRideTest.unity");
+        EditorSceneManager.OpenScene(path);
     }
     static void Begin()
     {
@@ -161,6 +169,8 @@ public static class RideRecoveryBatch
                 InputSystem.QueueDeltaStateEvent((InputControl<Vector3>)xrController["devicePosition"],
                     vrPointerPosition + Vector3.right * (.0001f * Mathf.Sin(Time.realtimeSinceStartup * 10)));
                 InputSystem.QueueDeltaStateEvent((InputControl<int>)xrController["trackingState"], 3);
+                if (phase == 8)
+                    InputSystem.QueueDeltaStateEvent((InputControl<Vector2>)xrController["scrollAxis"], Vector2.down);
             }
             if (EditorApplication.timeSinceStartup - began > 35) throw new TimeoutException("Play recovery timed out");
             if (phase == 0)
@@ -212,25 +222,46 @@ public static class RideRecoveryBatch
                 session.Display.Configure(session, RideDisplayMode.VR);
                 var vrUI = session.gameObject.AddComponent<RideSetupUI>();
                 Field(session, "<SetupUI>k__BackingField", vrUI); vrUI.Configure(session);
-                Click(session, "Tab3"); vrProfilesBefore = RideSettingsProfiles.Names();
+                Click(session, "Settings");
+                Canvas.ForceUpdateCanvases();
+                vrProfilesBefore = RideSettingsProfiles.Names();
                 InputSystem.RegisterLayout(@"{
                     ""name"":""RideUITestController"", ""extend"":""XRController"",
                     ""controls"":[
                         {""name"":""triggerPressed"",""layout"":""Button"",""format"":""FLT"",""usages"":[""TriggerButton""]},
-                        {""name"":""trigger"",""layout"":""Axis"",""format"":""FLT"",""usages"":[""Trigger""]}
+                        {""name"":""trigger"",""layout"":""Axis"",""format"":""FLT"",""usages"":[""Trigger""]},
+                        {""name"":""scrollAxis"",""layout"":""Stick"",""format"":""VEC2"",""usages"":[""Primary2DAxis""]}
                     ]}");
                 xrController = InputSystem.AddDevice("RideUITestController");
                 InputSystem.SetDeviceUsage(xrController, UnityEngine.InputSystem.CommonUsages.RightHand);
-                var target = Button(session, "NewProfile").transform.position;
-                var origin = session.headCamera.transform.position;
-                var tracking = session.trackingOrigin;
-                vrPointerPosition = tracking.InverseTransformPoint(origin);
-                InputSystem.QueueDeltaStateEvent((InputControl<Vector3>)xrController["devicePosition"], vrPointerPosition);
-                InputSystem.QueueDeltaStateEvent((InputControl<Quaternion>)xrController["deviceRotation"], Quaternion.Inverse(tracking.rotation) * Quaternion.LookRotation(target - origin));
+                AimAt(vrUI.MenuCanvas.GetComponentInChildren<ScrollRect>().viewport.position);
                 InputSystem.QueueDeltaStateEvent((InputControl<int>)xrController["trackingState"], 3);
                 Next();
             }
             else if (phase == 7 && elapsed > .5)
+            {
+                var scroll = session.SetupUI.MenuCanvas.GetComponentInChildren<ScrollRect>();
+                vrScrollStart = scroll.verticalNormalizedPosition;
+                var ray = session.SetupUI.ControllerUI.Rays[1];
+                ray.TryGetCurrentUIRaycastResult(out var hit);
+                results.Add($"DIAG before scroll ray={ray.transform.position} direction={ray.transform.forward} viewport={scroll.viewport.position} hit={hit.gameObject}");
+                Next();
+            }
+            else if (phase == 8 && elapsed > .5)
+            {
+                var scroll = session.SetupUI.MenuCanvas.GetComponentInChildren<ScrollRect>();
+                var ray = session.SetupUI.ControllerUI.Rays[1];
+                ray.TryGetCurrentUIRaycastResult(out var hit);
+                ray.TryGetUIModel(out var model);
+                results.Add($"DIAG scroll={vrScrollStart:F3}->{scroll.verticalNormalizedPosition:F3} hit={hit.gameObject} input={ray.uiScrollInput.ReadValue()} controls={ray.uiScrollInput.inputAction.controls.Count} raw={xrController["scrollAxis"].ReadValueAsObject()} delta={model.scrollDelta}");
+                Check(scroll.verticalNormalizedPosition < vrScrollStart, "tracked controller scrolls the settings page through XRI");
+                InputSystem.QueueDeltaStateEvent((InputControl<Vector2>)xrController["scrollAxis"], Vector2.zero);
+                scroll.verticalNormalizedPosition = 0;
+                Canvas.ForceUpdateCanvases();
+                AimAt(Button(session, "NewProfile").transform.position);
+                Next();
+            }
+            else if (phase == 9 && elapsed > .5)
             {
                 Canvas.ForceUpdateCanvases();
                 var ray = session.SetupUI.ControllerUI.Rays[1];
@@ -249,13 +280,13 @@ public static class RideRecoveryBatch
                 InputSystem.QueueDeltaStateEvent((InputControl<float>)xrController["triggerPressed"], 1f);
                 InputSystem.QueueDeltaStateEvent((InputControl<float>)xrController["trigger"], 1f); Next();
             }
-            else if (phase == 8 && elapsed > .3)
+            else if (phase == 10 && elapsed > .3)
             {
                 Check(RideSettingsProfiles.Names().Length == vrProfilesBefore.Length, "holding the controller trigger does not click or repeat");
                 InputSystem.QueueDeltaStateEvent((InputControl<float>)xrController["triggerPressed"], 0f);
                 InputSystem.QueueDeltaStateEvent((InputControl<float>)xrController["trigger"], 0f); Next();
             }
-            else if (phase == 9 && elapsed > .4)
+            else if (phase == 11 && elapsed > .4)
             {
                 var created = RideSettingsProfiles.Names().Except(vrProfilesBefore).ToArray();
                 Check(created.Length == 1, "controller trigger release clicks through XRUIInputModule and creates exactly one profile");
@@ -263,6 +294,15 @@ public static class RideRecoveryBatch
             }
         }
         catch (Exception e) { Finish(e); }
+    }
+    static void AimAt(Vector3 target)
+    {
+        var origin = session.headCamera.transform.position;
+        var tracking = session.trackingOrigin;
+        vrPointerPosition = tracking.InverseTransformPoint(origin);
+        InputSystem.QueueDeltaStateEvent((InputControl<Vector3>)xrController["devicePosition"], vrPointerPosition);
+        InputSystem.QueueDeltaStateEvent((InputControl<Quaternion>)xrController["deviceRotation"],
+            Quaternion.Inverse(tracking.rotation) * Quaternion.LookRotation(target - origin));
     }
     static void Finish(Exception error)
     {

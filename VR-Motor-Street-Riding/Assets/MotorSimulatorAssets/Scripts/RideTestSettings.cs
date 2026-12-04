@@ -50,6 +50,15 @@ namespace AIT.Riding
         [Range(128, 1024)] public int mirrorResolution = 256;
         public bool engineSoundEnabled = true;
 
+        [Header("Navigation")]
+        public bool phoneInFreeRide;
+        public bool navigationHeadingUp;
+        public RidePhoneSide navigationPhoneSide;
+
+        [Header("Forward obstacle pilot")]
+        public bool hazardEventsEnabled;
+        [Range(.6f, 2f)] public float hazardLeadSeconds = 1.1f;
+
         [Header("Logging (local; no network transmission)")]
         [Range(1, 90)] public int telemetryHz = 20;
         public bool recordFrameTimes = true;

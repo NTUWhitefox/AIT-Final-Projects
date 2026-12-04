@@ -102,7 +102,7 @@ public static class CityCornersBuilder
     {
         RideLaunchRequest.Mode=RideDisplayMode.Desktop;
         typeof(RideTestSession).GetMethod("Awake",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).Invoke(session,null);
-        session.SetupUI.Buttons.Single(b=>b.name=="Tab5").onClick.Invoke();
+        session.SetupUI.Buttons.Single(b=>b.name=="Settings").onClick.Invoke();
         var canvas=session.SetupUI.MenuCanvas;canvas.GetComponent<UnityEngine.UI.CanvasScaler>().enabled=false;
         canvas.renderMode=RenderMode.WorldSpace;canvas.transform.SetParent(null,false);
         canvas.transform.SetPositionAndRotation(new Vector3(25,2,27),Quaternion.identity);canvas.transform.localScale=Vector3.one*.001f;

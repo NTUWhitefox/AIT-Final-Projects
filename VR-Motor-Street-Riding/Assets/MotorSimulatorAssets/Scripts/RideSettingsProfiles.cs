@@ -88,7 +88,8 @@ namespace AIT.Riding
         public static void Validate(RideTestSettings s)
         {
             if (s == null || s.profileVersion != 1 || !Enum.IsDefined(typeof(RideInputSource), s.inputSource) ||
-                !Enum.IsDefined(typeof(RideComfortMode), s.comfortMode)) throw new InvalidDataException("Invalid profile or enum value.");
+                !Enum.IsDefined(typeof(RideComfortMode), s.comfortMode) ||
+                !Enum.IsDefined(typeof(RidePhoneSide), s.navigationPhoneSide)) throw new InvalidDataException("Invalid profile or enum value.");
             Range(s.steeringDeadzone, 0, .5f, "Steering deadzone");
             Range(s.inputTimeoutSeconds, .05f, 2, "Input timeout");
             Range(s.wheelbase, .5f, 3, "Wheelbase"); Range(s.maximumSpeedKph, 1, 120, "Maximum speed");
@@ -113,6 +114,7 @@ namespace AIT.Riding
             Range(s.maximumCameraLeanDegrees, 0, 8, "Camera lean");
             Range(s.mirrorUpdatesPerSecond, 5, 60, "Mirror update rate");
             Range(s.mirrorResolution, 128, 1024, "Mirror resolution"); Range(s.telemetryHz, 1, 90, "Telemetry rate");
+            Range(s.hazardLeadSeconds, .6f, 2f, "Obstacle lead time");
         }
         static void Range(float value, float min, float max, string label)
         {

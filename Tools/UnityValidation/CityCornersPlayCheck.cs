@@ -71,11 +71,11 @@ using UnityEngine.InputSystem.LowLevel;
                 Require(!UnityEngine.Object.FindObjectsByType<TextMesh>(FindObjectsSortMode.None).Any(t=>t.name=="Sign text"&&t.text.Contains("km/h")),"Map speed boards still present");
                 hands=session.GetComponent<RidePresentation>().handlebars.Find("Static rider hands");
                 Require(hands&&hands.GetComponentsInChildren<MeshFilter>().Length==2,"Fixed hands missing");handRest=hands.localRotation;
-                session.ResetToStage(1);session.Settings.maximumSpeedKph=40;Click("Tab5");Click("SpeedLimitPlus");
+                session.ResetToStage(1);session.Settings.maximumSpeedKph=40;Click("Settings");Click("SpeedLimitPlus");
                 Require(session.Settings.maximumSpeedKph==45&&session.StageSpeedCapKph==45,"Speed UI still limited by scene");
                 RideSettingsProfiles.Save("city_check_speed",session.Settings);
                 var loaded=RideSettingsProfiles.Load("city_check_speed");Require(loaded.maximumSpeedKph==45,"Speed does not persist in profiles");
-                UnityEngine.Object.Destroy(loaded);RideSettingsProfiles.Delete("city_check_speed");Click("Tab0");Next();
+                UnityEngine.Object.Destroy(loaded);RideSettingsProfiles.Delete("city_check_speed");Click("Back");Next();
             }
             else if(phase==1&&elapsed>.4){Click("Start");Next();}
             else if(phase==2&&elapsed>.4)

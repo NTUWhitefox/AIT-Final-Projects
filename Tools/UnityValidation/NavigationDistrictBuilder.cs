@@ -12,7 +12,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-public sealed class NavigationDistrictBuilder
+public sealed partial class NavigationDistrictBuilder
 {
     const string Output = "Personal/NavigationDistrict";
     const string Root = "Assets/MotorSimulatorAssets/BuildingComparisonLocal/NavigationDistrict";
@@ -26,49 +26,85 @@ public sealed class NavigationDistrictBuilder
         public Node[] junctions;
         public Street[] streets;
         public Route[] routes;
+        public CityRoadEventSite[] eventSites;
+        public string[] schoolSignalJunctions;
+        public OpenSpace[] openSpaces;
+        public WestCorner westCorner;
+        public TeleportSpec[] teleportPoints;
+        public ResidentialBlock residentialBlock;
+        public string[] eastHousingBoundary;
+        public string[] reviewHousingBoundary;
+        public string[] centralHousingBoundary;
+        public string[] arterialNorthHousingBoundary;
+        public string[] westHousingBoundary;
+        public CurbGroup[] parkingGroups, planterGroups;
+        public RearPassage[] rearPassages;
+        public FrontageInfill[] frontageInfill;
+        public FrontageInfill[] pocketInfill;
+        public ApartmentTower[] apartmentTowers;
+        public CityRoadArea[] builtPlots;
+        public CityRoadArea[] fittedCorners;
+        public Vector3[] curbCornerChecks, parkingClearChecks, parkingResumeChecks;
     }
 
     [Serializable] sealed class Node
     {
         public string id;
-        public float x, north;
+        public float x, north, signalOffset;
+        public string[] phaseA;
+        public bool alleyJunction;
+        public bool Signalized => phaseA != null && phaseA.Length != 0;
         public Vector3 Centre => World(x, north);
         [NonSerialized] public readonly List<Arm> arms = new List<Arm>();
     }
 
+    [Serializable] sealed class OpenSpace
+    {
+        public string id;
+        public float x, north, width, depth;
+        public PlanPoint[] outline;
+
+        public Vector3[] Footprint() => outline is { Length: >= 3 }
+            ? outline.Select(point => point.Position).ToArray()
+            : Rectangle(World(x, north), Vector3.right * (width / 2), Vector3.forward * (depth / 2));
+    }
+
     [Serializable] sealed class Street
     {
-        public string from, to;
-        public float width, sidewalk, controlX, controlNorth;
+        public string from, to, frontage;
+        public float width, endWidth, sidewalk, controlX, controlNorth, startSetback, endSetback;
         public int lanesPerDirection;
-        public bool curved, raisedSidewalk;
+        public bool curved, raisedSidewalk, sharedPaving, residentialEdge;
         [NonSerialized] public Node a, b;
         [NonSerialized] public readonly List<Section> sections = new List<Section>();
-        public float HalfWidth => width / 2;
-        public float LaneCentre => lanesPerDirection == 2 ? 1.625f : width / 4;
+        [NonSerialized] public readonly List<CurbGroup> parking = new List<CurbGroup>();
         public float SidewalkHeight => raisedSidewalk ? Curb : 0;
+        public bool HasSharedAsphalt => sharedPaving && !raisedSidewalk;
 
         public Section Sample(float t)
         {
             Vector3 start = a.Centre, end = b.Centre;
-            if (!curved) return new Section(Vector3.Lerp(start, end, t), (end - start).normalized);
+            float halfWidth = (endWidth > 0 ? Mathf.Lerp(width, endWidth, t) : width) / 2;
+            if (!curved) return new Section(Vector3.Lerp(start, end, t), (end - start).normalized, halfWidth);
             Vector3 guide = World(controlX, controlNorth);
             Vector3 left = Vector3.Lerp(start, guide, t);
             Vector3 right = Vector3.Lerp(guide, end, t);
-            return new Section(Vector3.Lerp(left, right, t), (right - left).normalized);
+            return new Section(Vector3.Lerp(left, right, t), (right - left).normalized, halfWidth);
         }
 
         public float Portal(bool start)
         {
             Node node = start ? a : b;
             if (node.arms.Count == 1) return start ? 0 : 1;
+            float specified = start ? startSetback : endSetback;
+            float setback = specified > 0 ? specified : node.alleyJunction ? 4.5f : JunctionSetback;
             Vector3 outward = Sample(start ? 0 : 1).forward * (start ? 1 : -1);
             float lo = 0, hi = .5f;
             for (int i = 0; i < 22; i++)
             {
                 float d = (lo + hi) / 2;
                 Vector3 point = Sample(start ? d : 1 - d).centre;
-                if (Vector3.Dot(point - node.Centre, outward) < JunctionSetback) lo = d;
+                if (Vector3.Dot(point - node.Centre, outward) < setback) lo = d;
                 else hi = d;
             }
             return start ? hi : 1 - hi;
@@ -88,9 +124,9 @@ public sealed class NavigationDistrictBuilder
             var last = Sample(b);
             float mid = (a + b) / 2;
             var middle = Sample(mid);
-            float reach = HalfWidth + sidewalk;
-            bool accurate = new[] { -reach, reach }.All(offset => (
-                middle.At(offset) - (first.At(offset) + last.At(offset)) / 2).sqrMagnitude <= .0025f);
+            bool accurate = new[] { -1f, 1f }.All(side => (
+                middle.At(side * (middle.halfWidth + sidewalk)) -
+                (first.At(side * (first.halfWidth + sidewalk)) + last.At(side * (last.halfWidth + sidewalk))) / 2).sqrMagnitude <= .0025f);
             if (accurate || depth == 8)
             {
                 sections.Add(last);
@@ -104,10 +140,12 @@ public sealed class NavigationDistrictBuilder
     readonly struct Section
     {
         public readonly Vector3 centre, forward, right;
-        public Section(Vector3 centre, Vector3 forward)
+        public readonly float halfWidth;
+        public Section(Vector3 centre, Vector3 forward, float halfWidth = 0)
         {
             this.centre = centre;
             this.forward = forward;
+            this.halfWidth = halfWidth;
             right = CityRoadNetwork.Right(forward);
         }
         public Vector3 At(float offset, float height = 0) => centre + right * offset + Vector3.up * height;
@@ -117,21 +155,23 @@ public sealed class NavigationDistrictBuilder
     {
         public readonly Street street;
         public readonly bool atStart;
+        public Node Other => atStart ? street.b : street.a;
         public Arm(Street street, bool atStart) { this.street = street; this.atStart = atStart; }
         public Section Port
         {
             get
             {
                 var sample = atStart ? street.sections[0] : street.sections[street.sections.Count - 1];
-                return new Section(sample.centre, atStart ? sample.forward : -sample.forward);
+                return new Section(sample.centre, atStart ? sample.forward : -sample.forward, sample.halfWidth);
             }
         }
-        public float Width(bool outer) => street.HalfWidth + (outer ? street.sidewalk : 0);
+        public float Width(bool outer) => Port.halfWidth + (outer || street.HasSharedAsphalt ? street.sidewalk : 0);
     }
 
     [Serializable] sealed class Route
     {
         public string id;
+        public bool closed;
         public string[] junctions;
         public Vector3[] samples;
     }
@@ -148,23 +188,16 @@ public sealed class NavigationDistrictBuilder
     {
         Directory.CreateDirectory(Root);
         AssetDatabase.Refresh();
-        var layout = JsonUtility.FromJson<Layout>(File.ReadAllText(Output + "/layout.json"));
-        var nodes = layout.junctions.ToDictionary(node => node.id);
-        foreach (var street in layout.streets)
-        {
-            street.a = nodes[street.from];
-            street.b = nodes[street.to];
-            street.a.arms.Add(new Arm(street, true));
-            street.b.arms.Add(new Arm(street, false));
-        }
-        foreach (var street in layout.streets) { street.BuildSections(); BuildStreet(street); }
+        var layout = ReadLayout(out var nodes);
+        foreach (var street in layout.streets) BuildStreet(street);
         foreach (var node in layout.junctions) BuildJunction(node);
 
         var network = ScriptableObject.CreateInstance<CityRoadNetwork>();
         network.networkId = "navigation-district";
-        network.version = "3";
+        network.version = "20";
         network.authoredRoadAreas = roadAreas.ToArray();
         network.roadBarrierEndpoints = barrierEndpoints.ToArray();
+        network.eventSites = BakeEventSites(layout, nodes);
         network = Save(network, Root + "/RoadNetwork.asset");
         foreach (var route in layout.routes) BakeRoute(route, nodes, network);
 
@@ -188,8 +221,30 @@ public sealed class NavigationDistrictBuilder
         RenderSettings.fogStartDistance = 170;
         RenderSettings.fogEndDistance = 420;
 
-        Box(district.transform, "Base", World(350, 74) + Vector3.down * .102f, new Vector3(740, .19f, 395), Material("Land"));
-        int roadTriangles = 0;
+        var ground = Object.Instantiate(Material("Land"));
+        ground.name = "Urban plot paving";
+        ground.SetColor("_BaseColor", new Color(.42f, .414f, .393f));
+        ground = Save(ground, Root + "/UrbanPlotPaving.mat");
+        Box(district.transform, "Paved district ground", World(380, -38) + Vector3.down * .102f, new Vector3(800, .19f, 630), ground);
+        CreateSurfaceMaterial("AlleyRed", new Color32(177, 55, 49, 255));
+        CreateSurfaceMaterial("AlleyDrain", new Color32(142, 140, 133, 255));
+        CreateSurfaceMaterial("DrainJoint", new Color32(100, 99, 95, 255));
+        CreateSurfaceMaterial("DrainGrate", new Color32(65, 65, 63, 255));
+        CreateSurfaceMaterial("DoorConcrete", new Color32(122, 121, 115, 255));
+        CreateSurfaceMaterial("ResidentialCourt", new Color32(109, 108, 103, 255));
+        CreateSurfaceMaterial("SchoolCourt", new Color32(106, 135, 126, 255));
+        CreateSurfaceMaterial("SchoolBrick", new Color32(166, 150, 135, 255));
+        CreateSurfaceMaterial("SchoolBrickJoint", new Color32(127, 115, 104, 255));
+        CreateSurfaceMaterial("SchoolBrickWarm", new Color32(176, 132, 112, 255));
+        CreateSurfaceMaterial("PlanterClay", new Color32(152, 106, 81, 255));
+        CreateSurfaceMaterial("PlantShoots", new Color32(110, 132, 89, 255));
+        surfaceMaterials.Add("ParkingWhite", Material("White"));
+        int parkingSpaces = BuildParking(layout, network);
+        string frontageReport = BuildFrontages(district.transform, layout);
+        BuildSignals(district.transform, layout.junctions.Where(node => node.Signalized).ToArray(), session, SignalKeepClear(layout));
+        session.districtMap = BakeDistrictMap(district, layout, network);
+        BuildNavigationPilot(session, layout);
+        int bakedTriangles = 0;
         foreach (var entry in surfaces)
         {
             var mesh = SaveSurface(entry.Key, entry.Value);
@@ -197,22 +252,29 @@ public sealed class NavigationDistrictBuilder
             surface.transform.SetParent(district.transform, false);
             surface.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = surface.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = Material(entry.Key);
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            roadTriangles += (int)mesh.GetIndexCount(0) / 3;
+            renderer.sharedMaterial = surfaceMaterials.TryGetValue(entry.Key, out var material) ? material : Material(entry.Key);
+            renderer.shadowCastingMode = entry.Key is "Trunks" or "Leaves" or "PlantShoots" ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            bakedTriangles += (int)mesh.GetIndexCount(0) / 3;
         }
-        string frontageReport = BuildFrontages(district.transform, layout.streets);
         if (!EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), RideScenes.NavigationDistrictPath))
             throw new InvalidOperationException("Could not save the district scene");
+        var scene = SceneManager.GetActiveScene();
+        BuildDistrictTraffic(scene, district.GetComponent<CityRoadRuntime>(), layout, nodes);
+        if (!EditorSceneManager.SaveScene(scene))
+            throw new InvalidOperationException("Could not save the district traffic");
         AssetDatabase.SaveAssets();
+        layout.curbCornerChecks = curbCornerChecks.ToArray();
+        layout.parkingClearChecks = parkingClearChecks.ToArray();
+        layout.parkingResumeChecks = parkingResumeChecks.ToArray();
         File.WriteAllText(Output + "/paths.json", JsonUtility.ToJson(layout, false));
         File.WriteAllLines(Output + "/authoring.txt", new[]
         {
-            $"{layout.streets.Count(street => !street.curved)} straight streets, {layout.streets.Count(street => street.curved)} curved streets, {layout.junctions.Count(node => node.arms.Count > 2)} junctions, {roadTriangles} road, curb and paint triangles.",
+            $"{layout.streets.Count(street => !street.curved)} straight streets, {layout.streets.Count(street => street.curved)} curved streets, {layout.junctions.Count(node => node.arms.Count > 2)} junctions, {bakedTriangles} batched road and block mesh triangles.",
             $"{layout.streets.Count(street => !street.raisedSidewalk)} streets without raised sidewalks; {barrierEndpoints.Count / 2} invisible boundary segments.",
             $"{Vector3.Distance(nodes["near"].Centre, nodes["far"].Centre):F1} m between left-turn options; {Vector3.Distance(nodes["east-junction"].Centre, nodes["east"].Centre):F0} m east arterial.",
             $"{Vector3.Distance(nodes["first-right"].Centre, nodes["second-right"].Centre):F1} m between right-turn options.",
-            frontageReport,
+            $"{layout.junctions.Count(node => node.Signalized)} signalized junctions; {network.eventSites.Length} dry event sites.",
+            $"{parkingSpaces} marked scooter bays in {layout.parkingGroups.Length} groups. {layout.planterGroups.Sum(group => group.count)} pots in {layout.planterGroups.Length} groups.", frontageReport,
             string.Join("; ", layout.routes.Select(route => $"{route.id}: {route.samples.Zip(route.samples.Skip(1), Vector3.Distance).Sum():F1} m; inside asphalt with clearance"))
         });
         Capture(session);
@@ -220,26 +282,29 @@ public sealed class NavigationDistrictBuilder
 
     void BuildStreet(Street street)
     {
-        float h = street.HalfWidth;
         var sections = street.sections;
         float distance = 0;
         for (int i = 1; i < sections.Count; i++)
         {
             var a = sections[i - 1];
             var b = sections[i];
-            Asphalt(a.At(-h), a.At(h), b.At(h), b.At(-h));
+            float ah = a.halfWidth, bh = b.halfWidth;
+            Asphalt(a.At(-ah), a.At(ah), b.At(bh), b.At(-bh));
             float sidewalkHeight = street.SidewalkHeight;
-            RoadEdge(a.At(-h), b.At(-h), a.At(-h - street.sidewalk), b.At(-h - street.sidewalk), sidewalkHeight, sidewalkHeight);
-            RoadEdge(b.At(h), a.At(h), b.At(h + street.sidewalk), a.At(h + street.sidewalk), sidewalkHeight, sidewalkHeight);
+            RoadEdge(a.At(-ah), b.At(-bh), a.At(-ah - street.sidewalk), b.At(-bh - street.sidewalk), sidewalkHeight, sidewalkHeight, street.HasSharedAsphalt);
+            RoadEdge(b.At(bh), a.At(ah), b.At(bh + street.sidewalk), a.At(ah + street.sidewalk), sidewalkHeight, sidewalkHeight, street.HasSharedAsphalt);
             float length = Vector3.Distance(a.centre, b.centre);
-            if (street.width >= 7)
+            if (street.residentialEdge)
+                BuildResidentialEdges(street, a, b, distance, length);
+            else if (!street.HasSharedAsphalt && street.width >= 7)
             {
                 Paint(a, b, street.lanesPerDirection == 2 ? -.13f : 0, .11f);
                 if (street.lanesPerDirection == 2) Paint(a, b, .13f, .11f);
             }
             foreach (float side in new[] {-1f, 1f})
             {
-                if (street.width >= 9) Paint(a, b, side * (h - .32f), .11f, "White");
+                if (!street.residentialEdge && !street.HasSharedAsphalt && Mathf.Min(ah, bh) >= 4.5f)
+                    Paint(a, b, side * (ah - .32f), .11f, "White", endOffset: side * (bh - .32f));
                 if (street.lanesPerDirection != 2) continue;
                 float end = distance + length;
                 for (float dash = Mathf.Floor(distance / 8) * 8; dash < end; dash += 8)
@@ -263,7 +328,7 @@ public sealed class NavigationDistrictBuilder
             float h = end.Width(false);
             Vector3 extension = -p.forward * end.street.sidewalk;
             RoadEdge(p.At(h), p.At(-h), p.At(h + end.street.sidewalk) + extension,
-                p.At(-h - end.street.sidewalk) + extension, end.street.SidewalkHeight, end.street.SidewalkHeight);
+                p.At(-h - end.street.sidewalk) + extension, end.street.SidewalkHeight, end.street.SidewalkHeight, false);
             return;
         }
         var boundary = new List<Vector3>();
@@ -272,13 +337,10 @@ public sealed class NavigationDistrictBuilder
             var arm = sorted[i];
             var next = sorted[(i + 1) % sorted.Length];
             boundary.Add(arm.Port.At(-arm.Width(false)));
-            var inner = Corner(arm, next, false, out bool innerTangent);
-            var outer = Corner(arm, next, true, out bool outerTangent);
-            float available = new[] { inner, outer }.Min(points =>
-                Mathf.Min(Vector3.Distance(points[1], points[0]), Vector3.Distance(points[1], points[2])));
-            float fillet = innerTangent && outerTangent ? Mathf.Min(4.5f, available * .8f) : 0;
-            Vector3[] curb = CornerSamples(inner, fillet);
-            Vector3[] walk = CornerSamples(outer, fillet);
+            var (curb, walk) = SampleJunctionCorner(arm, next);
+            RecordFrontageCorner(node, arm, next, walk);
+            if (arm.street.residentialEdge && next.street.residentialEdge)
+                BuildResidentialCorner(arm, next, curb);
             float heightA = arm.street.SidewalkHeight, heightB = next.street.SidewalkHeight;
             float length = Mathf.Max(.001f, curb.Zip(curb.Skip(1), Vector3.Distance).Sum());
             float distance = 0;
@@ -289,9 +351,10 @@ public sealed class NavigationDistrictBuilder
                 distance += Vector3.Distance(curb[step], curb[step + 1]);
                 float to = distance / length;
                 RoadEdge(curb[step], curb[step + 1], walk[step], walk[step + 1],
-                    Mathf.Lerp(heightA, heightB, from), Mathf.Lerp(heightA, heightB, to));
+                    Mathf.Lerp(heightA, heightB, from), Mathf.Lerp(heightA, heightB, to), false);
             }
-            if (sorted.Length >= 3 && arm.street.lanesPerDirection == 1) MarkSideStreet(arm);
+            if (!node.Signalized && !node.alleyJunction && sorted.Length >= 3 && arm.street.lanesPerDirection == 1)
+                MarkApproach(arm, false);
         }
         roadAreas.Add(Area(boundary.ToArray()));
         Vector3 centre = node.Centre;
@@ -304,6 +367,16 @@ public sealed class NavigationDistrictBuilder
             if (area < -.001f) throw new InvalidOperationException($"Overlapping approaches at {node.id}");
             if (area > .001f) Polygon("Asphalt", centre + raise, a + raise, b + raise);
         }
+    }
+
+    static (Vector3[] curb, Vector3[] walk) SampleJunctionCorner(Arm arm, Arm next)
+    {
+        var inner = Corner(arm, next, false, out bool innerTangent);
+        var outer = Corner(arm, next, true, out bool outerTangent);
+        float available = new[] { inner, outer }.Min(points =>
+            Mathf.Min(Vector3.Distance(points[1], points[0]), Vector3.Distance(points[1], points[2])));
+        float fillet = innerTangent && outerTangent ? Mathf.Min(4.5f, available * .8f) : 0;
+        return (CornerSamples(inner, fillet), CornerSamples(outer, fillet));
     }
 
     static Vector3[] CornerSamples(Vector3[] control, float fillet)
@@ -345,14 +418,20 @@ public sealed class NavigationDistrictBuilder
         return new[] { from, control, to };
     }
 
-    void MarkSideStreet(Arm arm)
+    void MarkApproach(Arm arm, bool controlled, float distanceScale = 1, bool crossing = true)
     {
         var port = arm.Port;
-        // Painted give-way bar on the inbound half and a zebra across the side street.
-        for (float x = -arm.Width(false) + .65f; x < arm.Width(false) - .45f; x += .85f)
-            MarkRect(port, x, 1.55f, .42f, 2.1f);
-        for (float x = -arm.Width(false) + .62f; x < -.24f; x += .72f)
-            MarkRect(port, x, 3.25f, .45f, .28f);
+        if (crossing)
+            for (float x = -arm.Width(false) + .65f; x < arm.Width(false) - .45f; x += .85f)
+                MarkRect(port, x, 1.55f * distanceScale, .42f, 2.1f * distanceScale);
+        if (controlled)
+        {
+            float half = arm.Width(false);
+            MarkRect(port, -half / 2, 4 * distanceScale, half - .65f, Mathf.Min(.34f, distanceScale));
+        }
+        else
+            for (float x = -arm.Width(false) + .62f; x < -.24f; x += .72f)
+                MarkRect(port, x, 3.25f, .45f, .28f);
     }
 
     void MarkRect(Section p, float offset, float distance, float width, float length)
@@ -362,11 +441,56 @@ public sealed class NavigationDistrictBuilder
         Paint(a, b, offset, width, "White");
     }
 
-    void Paint(Section a, Section b, float offset, float width, string key = "Yellow", float lo = 0, float hi = 1)
+    static Layout ReadLayout(out Dictionary<string, Node> nodes)
     {
-        float left = offset - width / 2, right = offset + width / 2, y = GridRoadGeometry.PaintY;
-        Polygon(key, Vector3.Lerp(a.At(left, y), b.At(left, y), lo), Vector3.Lerp(a.At(right, y), b.At(right, y), lo),
-            Vector3.Lerp(a.At(right, y), b.At(right, y), hi), Vector3.Lerp(a.At(left, y), b.At(left, y), hi));
+        var layout = JsonUtility.FromJson<Layout>(File.ReadAllText(Output + "/layout.json"));
+        nodes = layout.junctions.ToDictionary(node => node.id);
+        foreach (var street in layout.streets)
+        {
+            street.a = nodes[street.from];
+            street.b = nodes[street.to];
+            street.a.arms.Add(new Arm(street, true));
+            street.b.arms.Add(new Arm(street, false));
+        }
+        foreach (var group in layout.parkingGroups) group.On(layout).parking.Add(group);
+        foreach (var street in layout.streets) street.BuildSections();
+        ApplySignalCoverage(layout);
+        return layout;
+    }
+
+    static CityRoadEventSite[] BakeEventSites(Layout layout, Dictionary<string, Node> nodes)
+    {
+        if (layout.eventSites.Select(site => site.id).Distinct().Count() != layout.eventSites.Length)
+            throw new InvalidOperationException("Event site IDs must be unique");
+        foreach (var site in layout.eventSites)
+        {
+            if (!string.IsNullOrEmpty(site.junction))
+            {
+                site.start = site.end = nodes[site.junction].Centre;
+                continue;
+            }
+            var street = layout.streets.Single(s => s.from == site.from && s.to == site.to);
+            float length = Vector3.Distance(street.a.Centre, street.b.Centre);
+            if (street.curved || site.startMetres < street.Portal(true) * length ||
+                site.endMetres > street.Portal(false) * length || site.endMetres <= site.startMetres ||
+                (site.kind == "lane-change" && street.lanesPerDirection < 2))
+                throw new InvalidOperationException("Event window overlaps a junction or uses an incompatible street: " + site.id);
+            var begin = street.Sample(site.startMetres / length);
+            site.start = begin.centre;
+            site.end = street.Sample(site.endMetres / length).centre;
+            site.approachYaw = Quaternion.LookRotation(begin.forward).eulerAngles.y;
+        }
+        return layout.eventSites;
+    }
+
+    void Paint(Section a, Section b, float offset, float width, string key = "Yellow", float lo = 0, float hi = 1,
+        float? endOffset = null, float y = GridRoadGeometry.PaintY)
+    {
+        float half = width / 2, end = endOffset ?? offset;
+        Polygon(key, Vector3.Lerp(a.At(offset - half, y), b.At(end - half, y), lo),
+            Vector3.Lerp(a.At(offset + half, y), b.At(end + half, y), lo),
+            Vector3.Lerp(a.At(offset + half, y), b.At(end + half, y), hi),
+            Vector3.Lerp(a.At(offset - half, y), b.At(end - half, y), hi));
     }
 
     void Asphalt(params Vector3[] points)
@@ -375,10 +499,18 @@ public sealed class NavigationDistrictBuilder
         Polygon("Asphalt", points.Select(p => p + Vector3.up * GridRoadGeometry.AsphaltY).ToArray());
     }
 
-    void RoadEdge(Vector3 a, Vector3 b, Vector3 outerA, Vector3 outerB, float heightA, float heightB)
+    void RoadEdge(Vector3 a, Vector3 b, Vector3 outerA, Vector3 outerB, float heightA, float heightB, bool sharedPaving)
     {
+        if (sharedPaving && heightA <= 0 && heightB <= 0)
+        {
+            Asphalt(a, b, outerB, outerA);
+            barrierEndpoints.Add(outerA);
+            barrierEndpoints.Add(outerB);
+            return;
+        }
         barrierEndpoints.Add(a);
         barrierEndpoints.Add(b);
+        if ((outerA - a).sqrMagnitude < .000001f && (outerB - b).sqrMagnitude < .000001f) return;
         frontageBuffers.Add(Area(new[] {a, b, outerB, outerA}));
         if (heightA <= 0 && heightB <= 0) return;
         var ground = Vector3.up * GridRoadGeometry.AsphaltY;
@@ -407,12 +539,23 @@ public sealed class NavigationDistrictBuilder
         {
             Node from = nodes[route.junctions[i - 1]], to = nodes[route.junctions[i]];
             var arm = from.arms.Single(candidate => candidate.street.a == to || candidate.street.b == to);
-            var street = arm.street;
-            var offset = street.LaneCentre * (arm.atStart ? 1 : -1);
-            var sections = arm.atStart ? street.sections.AsEnumerable() : street.sections.AsEnumerable().Reverse();
-            var lane = sections.Select(sample => sample.At(offset)).ToArray();
-            if (result.Count == 0) lane[0] += arm.Port.forward * 18;
-            if (i == route.junctions.Length - 1) lane[lane.Length - 1] -= (lane[lane.Length - 1] - lane[lane.Length - 2]).normalized * 18;
+            var lane = LaneSamples(arm);
+            if (result.Count == 0)
+                lane[0] += arm.Port.forward * Mathf.Min(18, Vector3.Distance(lane[0], lane[1]) * .4f);
+            if (i == route.junctions.Length - 1)
+            {
+                if (route.closed)
+                {
+                    if (from.id != route.junctions[0] || to.id != route.junctions[1] || lane.Length != 2)
+                        throw new InvalidOperationException($"Loop {route.id} must end along its original straight starting street");
+                    lane[1] = result[0];
+                }
+                else
+                {
+                    Vector3 last = lane[lane.Length - 1] - lane[lane.Length - 2];
+                    lane[lane.Length - 1] -= last.normalized * Mathf.Min(18, last.magnitude * .4f);
+                }
+            }
             if (result.Count > 0)
             {
                 Vector3 a = result[result.Count - 1], b = lane[0];
@@ -436,6 +579,16 @@ public sealed class NavigationDistrictBuilder
             }
         }
         route.samples = result.ToArray();
+    }
+
+    static float ArterialLaneOffset(bool outsideLane) => outsideLane ? 4.875f : 1.625f;
+
+    static Vector3[] LaneSamples(Arm arm, bool outsideLane = false)
+    {
+        var sections = arm.atStart ? arm.street.sections.AsEnumerable() : arm.street.sections.AsEnumerable().Reverse();
+        float side = arm.atStart ? 1 : -1;
+        float arterialOffset = ArterialLaneOffset(outsideLane);
+        return sections.Select(sample => sample.At(side * (arm.street.lanesPerDirection == 2 ? arterialOffset : sample.halfWidth / 2))).ToArray();
     }
 
     static Vector3[] TurnConnector(Vector3 from, Vector3 to, Vector3 entry, Vector3 exit, CityRoadNetwork network)
@@ -467,119 +620,6 @@ public sealed class NavigationDistrictBuilder
         boundary = points,
         bounds = Rect.MinMaxRect(points.Min(p => p.x), points.Min(p => p.z), points.Max(p => p.x), points.Max(p => p.z))
     };
-
-    sealed class Building
-    {
-        public readonly GameObject prefab;
-        public readonly Bounds bounds;
-        public readonly int triangles;
-        public Building(string name)
-        {
-            prefab = AssetDatabase.LoadAssetAtPath<GameObject>(KoboPrefabs + name + ".prefab");
-            if (!prefab) throw new FileNotFoundException("Missing Kobo prefab: " + name);
-            var scratch = Object.Instantiate(prefab, Vector3.zero, Quaternion.identity);
-            var renderers = scratch.GetComponentsInChildren<MeshRenderer>().Where(r => r.enabled).ToArray();
-            bounds = renderers[0].bounds;
-            foreach (var renderer in renderers)
-            {
-                bounds.Encapsulate(renderer.bounds);
-                var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
-                for (int i = 0; i < mesh.subMeshCount; i++) triangles += (int)mesh.GetIndexCount(i) / 3;
-            }
-            Object.DestroyImmediate(scratch);
-        }
-    }
-
-    string BuildFrontages(Transform parent, Street[] streets)
-    {
-        var shopHouses = new[]
-        {
-            new Building("tb_shop_house_3f_01"), new Building("tb_kanban_shop_2f_01"),
-            new Building("tb_kanban_shop_2f_01_b")
-        };
-        var houses = new[]
-        {
-            new Building("tb_house_tile_2f_01"), new Building("tb_house_modern_2f_01"),
-            new Building("tb_wooden_apartment_2f_01")
-        };
-        var occupied = roadAreas.Concat(frontageBuffers).ToList();
-        var scenery = new GameObject("Kobo street frontages");
-        scenery.transform.SetParent(parent, false);
-        int count = 0, triangleCount = 0;
-        foreach (var street in streets)
-        foreach (int side in new[] {-1, 1})
-        {
-            bool arterial = street.lanesPerDirection == 2;
-            var choices = arterial ? shopHouses : houses;
-            float end = Vector3.Distance(street.a.Centre, street.b.Centre);
-            // Leave both corners readable. The exact footprint is checked against every neighboring street.
-            float startMargin = street.a.arms.Count > 1 ? 15.5f : 6f;
-            float endMargin = street.b.arms.Count > 1 ? 15.5f : 6f;
-            int pick = side > 0 ? 1 : 0;
-            float cursor = startMargin;
-            while (cursor < end - endMargin - 3)
-            {
-                var building = choices[pick++ % choices.Length];
-                var bounds = building.bounds;
-                float width = bounds.size.x;
-                float centre = cursor + width / 2;
-                cursor += width + (arterial ? 2 : 3);
-                if (centre + width / 2 > end - endMargin) continue;
-                var section = street.Sample(centre / end);
-                if (arterial && side > 0 && section.centre.x > -266 && section.centre.x < -185) continue;
-                var rotation = Quaternion.LookRotation(-side * section.right);
-                float setback = street.raisedSidewalk ? .85f : .4f;
-                var front = section.At(side * (street.HalfWidth + street.sidewalk + setback), street.SidewalkHeight);
-                var position = front - rotation * new Vector3(bounds.center.x, 0, bounds.max.z);
-                var footprint = BuildingFootprint(bounds, position, rotation);
-                if (occupied.Any(other => Overlaps(footprint, other))) continue;
-                occupied.Add(footprint);
-                var copy = (GameObject)PrefabUtility.InstantiatePrefab(building.prefab, scenery.transform);
-                copy.transform.SetPositionAndRotation(position, rotation);
-                count++;
-                triangleCount += building.triangles;
-            }
-        }
-        Box(parent, "Open space", World(114, -29), new Vector3(70, .03f, 29), Material("Leaves"));
-        if (count < 20) throw new InvalidOperationException("Too few Kobo frontages fitted to the district");
-        return $"{count} Kobo buildings at imported scale; {triangleCount} building triangles before culling.";
-    }
-
-    static CityRoadArea BuildingFootprint(Bounds bounds, Vector3 position, Quaternion rotation)
-    {
-        const float gap = .22f;
-        var min = bounds.min;
-        var max = bounds.max;
-        Vector3 Corner(float x, float z)
-        {
-            var point = position + rotation * new Vector3(x, 0, z);
-            point.y = 0;
-            return point;
-        }
-        return Area(new[]
-        {
-            Corner(min.x - gap, min.z - gap), Corner(max.x + gap, min.z - gap),
-            Corner(max.x + gap, max.z + gap), Corner(min.x - gap, max.z + gap)
-        });
-    }
-
-    static bool Overlaps(CityRoadArea a, CityRoadArea b)
-    {
-        if (!a.bounds.Overlaps(b.bounds)) return false;
-        if (a.boundary.Any(point => CityRoadNetwork.Inside(point, b.boundary)) ||
-            b.boundary.Any(point => CityRoadNetwork.Inside(point, a.boundary))) return true;
-        for (int i = 0; i < a.boundary.Length; i++)
-        for (int j = 0; j < b.boundary.Length; j++)
-        {
-            var p = a.boundary[i];
-            var q = a.boundary[(i + 1) % a.boundary.Length];
-            var r = b.boundary[j];
-            var s = b.boundary[(j + 1) % b.boundary.Length];
-            float Side(Vector3 start, Vector3 end, Vector3 point) => Vector3.Cross(end - start, point - start).y;
-            if (Side(p, q, r) * Side(p, q, s) < 0 && Side(r, s, p) * Side(r, s, q) < 0) return true;
-        }
-        return false;
-    }
 
     static Transform Box(Transform parent, string name, Vector3 position, Vector3 size, Material material)
     {
@@ -626,16 +666,98 @@ public sealed class NavigationDistrictBuilder
         return existing;
     }
 
-    static void Capture(RideTestSession session)
+    void Capture(RideTestSession session)
     {
         foreach (var camera in Object.FindObjectsByType<Camera>(FindObjectsSortMode.None)) camera.enabled = false;
         foreach (var mirror in session.GetComponentsInChildren<RideMirror>(true)) mirror.enabled = false;
         RenderSettings.fog = false;
-        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/overview.png", World(349, 105) + new Vector3(0, 520, -30), World(349, 105), 55, 900);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/overview.png", World(382, -43) + new Vector3(0, 625, -17), World(382, -43), 54, 1100);
         RenderSettings.fog = true;
         UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/two-turns.png", World(128, -2.35f) + Vector3.up * 1.38f,
             World(202, 4) + Vector3.up * 2, 64);
         UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/right-turns.png", World(210.4f, 54) + Vector3.up * 1.38f,
             World(214, 134) + Vector3.up * 2, 68);
+        CaptureSignals();
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-market.png", World(446, -262) + Vector3.up * 1.38f,
+            World(387, -268) + Vector3.up * 2, 60);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/fire-alley.png", passageCamera, passageTarget, 61);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/west-corner-main.png",
+            World(79, 4.875f) + Vector3.up * 1.38f, World(55, 12) + Vector3.up * 3.7f, 60);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/west-corner-side.png",
+            World(29, -.8f) + Vector3.up * 1.38f, World(53, 14) + Vector3.up * 3.8f, 62);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/alley-flush.png",
+            World(177.5f, 79.1f) + Vector3.up * 1.38f, World(201, 82) + Vector3.up * 2.5f, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/alley-drain.png",
+            World(209.4f, 103.5f) + Vector3.up * 1.38f, World(213, 127) + Vector3.up * 2.4f, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/north-alleys.png",
+            World(251, 182) + new Vector3(0, 85, -22), World(276, 183), 49);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/north-alleys-eye.png",
+            World(249, 161.85f) + Vector3.up * 1.38f, World(278, 165) + Vector3.up * 2.1f, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/east-south-alley-mouth.png",
+            World(324.8f, 170.4f) + Vector3.up * 1.38f, World(310, 163.5f) + Vector3.up * 2, 73);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/east-north-alley-mouth.png",
+            World(335.2f, 193.8f) + Vector3.up * 1.38f, World(314, 194) + Vector3.up * 2, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/east-choices.png",
+            World(394, 195) + new Vector3(-12, 140, -44), World(378, 193), 48);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/north-crosslink.png",
+            World(275, 192.4f) + Vector3.up * 1.38f, World(293, 192.8f) + Vector3.up * 1.8f, 71);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/review-connector.png",
+            World(207.5f, 117.7f) + Vector3.up * 1.38f, World(187, 125.8f) + Vector3.up * 2.2f, 68);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/north-street-detail.png",
+            World(226, 136.7f) + Vector3.up * 1.38f, World(256, 142) + Vector3.up * 1.95f, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/upper-revised.png",
+            World(226, 155) + new Vector3(0, 150, -30), World(226, 152), 45);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/school-front.png",
+            World(395.5f, 152.9f) + Vector3.up * 1.38f, World(395.5f, 117) + Vector3.up * 2.1f, 68);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/school-approach.png",
+            World(372, 149.1f) + Vector3.up * 1.38f, World(400, 141) + Vector3.up * 2, 66);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/central-blocks.png",
+            World(331, 118) + new Vector3(-8, 220, -30), World(331, 111), 50);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/school-rear.png",
+            World(384.5f, 50.35f) + Vector3.up * 1.38f, World(399, 57) + Vector3.up * 1.65f, 70);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/school-rear-overhead.png",
+            World(392, 51) + new Vector3(0, 100, -10), World(392, 70), 51);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/block-lanes.png",
+            World(344, 19) + new Vector3(0, 222, -12), World(344, 32), 53);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/block-lanes-eye.png",
+            World(286.5f, 24) + Vector3.up * 1.38f, World(281.5f, 44) + Vector3.up * 1.6f, 68);
+        RenderSettings.fog = false;
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-overhead.png",
+            World(352, -132) + new Vector3(0, 506, -.1f), World(352, -132), 55, 720);
+        RenderSettings.fog = true;
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-west-eye.png",
+            World(139, -117.5f) + Vector3.up * 1.38f, World(155, -113) + Vector3.up * 7, 72);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-centre-eye.png",
+            World(347.5f, -13) + Vector3.up * 1.38f, World(360, -36) + Vector3.up * 6, 73);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-river-eye.png",
+            World(482, -196.4f) + Vector3.up * 1.38f, World(515, -187) + Vector3.up * 8, 72);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-offset-overhead.png",
+            World(352, -52) + new Vector3(0, 223, -8), World(352, -58), 55);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/south-offset-eye.png",
+            World(332.3f, -49.7f) + Vector3.up * 1.38f, World(353, -45) + Vector3.up * 1.5f, 72);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/west-infill.png", World(124, 66) + new Vector3(0, 180, -28), World(124, 62), 48);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/west-approach.png",
+            World(65, 31.9f) + Vector3.up * 1.38f, World(100, 31) + Vector3.up * 1.6f, 68);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/residential-parking.png",
+            World(277, 81.5f) + Vector3.up * 1.38f, World(289, 80.5f) + Vector3.up * .8f, 66);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/residential-red-corner.png",
+            World(213.1f, 111) + Vector3.up * 1.38f, World(203, 120.5f) + Vector3.up * .55f, 73);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/residential-red-straight.png",
+            World(193, 123.6f) + Vector3.up * 1.38f, World(163, 133.5f) + Vector3.up * 1.10f, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/filled-row-gap.png",
+            World(172, 43) + Vector3.up * 1.38f, World(173, 51) + Vector3.up * 2, 70);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/filled-low-corner.png",
+            World(201, 43.3f) + Vector3.up * 1.38f, World(214, 39) + Vector3.up * 1.9f, 72);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/filled-signal-corner.png",
+            World(206.87f, 84.25f) + Vector3.up * 1.38f, World(208, 63) + Vector3.up * 1.9f, 73);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/filled-east-bend.png",
+            World(376.5f, 191.8f) + Vector3.up * 1.38f, World(385.5f, 191.4f) + Vector3.up * 1.6f, 66);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/filled-school-bend.png",
+            World(350.5f, 90) + Vector3.up * 1.38f, World(348.1f, 109) + Vector3.up * 1.85f, 67);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/pocket-west-walk.png",
+            World(95.2f, 71.6f) + Vector3.up * 1.38f, World(96.9f, 66.2f) + Vector3.up * 1.90f, 72);
+        UrbanVehiclePreviewBuilder.Capture("../NavigationDistrict/pocket-school-street.png",
+            World(351.6f, 150.7f) + Vector3.up * 1.38f, World(354.5f, 159.2f) + Vector3.up * 2.25f, 70);
+        CaptureApartmentScale(session);
     }
 }

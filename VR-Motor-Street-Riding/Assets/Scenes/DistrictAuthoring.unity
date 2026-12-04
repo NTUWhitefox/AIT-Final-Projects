@@ -1,0 +1,2040 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!29 &1
+OcclusionCullingSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_OcclusionBakeSettings:
+    smallestOccluder: 5
+    smallestHole: 0.25
+    backfaceThreshold: 100
+  m_SceneGUID: 00000000000000000000000000000000
+  m_OcclusionCullingData: {fileID: 0}
+--- !u!104 &2
+RenderSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 10
+  m_Fog: 0
+  m_FogColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+  m_FogMode: 3
+  m_FogDensity: 0.01
+  m_LinearFogStart: 0
+  m_LinearFogEnd: 300
+  m_AmbientSkyColor: {r: 0.212, g: 0.227, b: 0.259, a: 1}
+  m_AmbientEquatorColor: {r: 0.114, g: 0.125, b: 0.133, a: 1}
+  m_AmbientGroundColor: {r: 0.047, g: 0.043, b: 0.035, a: 1}
+  m_AmbientIntensity: 1
+  m_AmbientMode: 0
+  m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
+  m_SkyboxMaterial: {fileID: 10304, guid: 0000000000000000f000000000000000, type: 0}
+  m_HaloStrength: 0.5
+  m_FlareStrength: 1
+  m_FlareFadeSpeed: 3
+  m_HaloTexture: {fileID: 0}
+  m_SpotCookie: {fileID: 10001, guid: 0000000000000000e000000000000000, type: 0}
+  m_DefaultReflectionMode: 0
+  m_DefaultReflectionResolution: 128
+  m_ReflectionBounces: 1
+  m_ReflectionIntensity: 1
+  m_CustomReflection: {fileID: 0}
+  m_Sun: {fileID: 0}
+  m_UseRadianceAmbientProbe: 0
+--- !u!157 &3
+LightmapSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 13
+  m_BakeOnSceneLoad: 0
+  m_GISettings:
+    serializedVersion: 2
+    m_BounceScale: 1
+    m_IndirectOutputScale: 1
+    m_AlbedoBoost: 1
+    m_EnvironmentLightingMode: 0
+    m_EnableBakedLightmaps: 1
+    m_EnableRealtimeLightmaps: 0
+  m_LightmapEditorSettings:
+    serializedVersion: 12
+    m_Resolution: 2
+    m_BakeResolution: 40
+    m_AtlasSize: 1024
+    m_AO: 0
+    m_AOMaxDistance: 1
+    m_CompAOExponent: 1
+    m_CompAOExponentDirect: 0
+    m_ExtractAmbientOcclusion: 0
+    m_Padding: 2
+    m_LightmapParameters: {fileID: 0}
+    m_LightmapsBakeMode: 1
+    m_TextureCompression: 1
+    m_ReflectionCompression: 2
+    m_MixedBakeMode: 2
+    m_BakeBackend: 2
+    m_PVRSampling: 1
+    m_PVRDirectSampleCount: 32
+    m_PVRSampleCount: 512
+    m_PVRBounces: 2
+    m_PVREnvironmentSampleCount: 256
+    m_PVREnvironmentReferencePointCount: 2048
+    m_PVRFilteringMode: 1
+    m_PVRDenoiserTypeDirect: 1
+    m_PVRDenoiserTypeIndirect: 1
+    m_PVRDenoiserTypeAO: 1
+    m_PVRFilterTypeDirect: 0
+    m_PVRFilterTypeIndirect: 0
+    m_PVRFilterTypeAO: 0
+    m_PVREnvironmentMIS: 1
+    m_PVRCulling: 1
+    m_PVRFilteringGaussRadiusDirect: 1
+    m_PVRFilteringGaussRadiusIndirect: 1
+    m_PVRFilteringGaussRadiusAO: 1
+    m_PVRFilteringAtrousPositionSigmaDirect: 0.5
+    m_PVRFilteringAtrousPositionSigmaIndirect: 2
+    m_PVRFilteringAtrousPositionSigmaAO: 1
+    m_ExportTrainingData: 0
+    m_TrainingDataDestination: TrainingData
+    m_LightProbeSampleCountMultiplier: 4
+  m_LightingDataAsset: {fileID: 20201, guid: 0000000000000000f000000000000000, type: 0}
+  m_LightingSettings: {fileID: 0}
+--- !u!196 &4
+NavMeshSettings:
+  serializedVersion: 2
+  m_ObjectHideFlags: 0
+  m_BuildSettings:
+    serializedVersion: 3
+    agentTypeID: 0
+    agentRadius: 0.5
+    agentHeight: 2
+    agentSlope: 45
+    agentClimb: 0.4
+    ledgeDropHeight: 0
+    maxJumpAcrossDistance: 0
+    minRegionArea: 2
+    manualCellSize: 0
+    cellSize: 0.16666667
+    manualTileSize: 0
+    tileSize: 256
+    buildHeightMesh: 0
+    maxJobWorkers: 0
+    preserveTilesOutsideBounds: 0
+    debug:
+      m_Flags: 0
+  m_NavMeshData: {fileID: 0}
+--- !u!1 &1072073128
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1072073130}
+  - component: {fileID: 1072073129}
+  m_Layer: 0
+  m_Name: District
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1072073129
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1072073128}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 16aabe14230d53d59dc621b713d9ea35, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AIT.Riding.Authoring.DistrictDraft
+  nodes:
+  - id: N01
+    point: {x: -222, y: -15}
+    endStyle: 1
+  - id: N02
+    point: {x: 106, y: -14}
+    endStyle: 0
+  - id: N05
+    point: {x: -190, y: 52}
+    endStyle: 0
+  - id: N06
+    point: {x: -184, y: -50}
+    endStyle: 0
+  - id: N07
+    point: {x: -208.77243, y: 20.44726}
+    endStyle: 0
+  - id: N08
+    point: {x: -170, y: 15}
+    endStyle: 0
+  - id: N09
+    point: {x: -154.11987, y: -14.765731}
+    endStyle: 0
+  - id: N10
+    point: {x: -143, y: 98}
+    endStyle: 0
+  - id: N11
+    point: {x: -154, y: 7}
+    endStyle: 0
+  - id: N12
+    point: {x: -150, y: 52}
+    endStyle: 0
+  - id: N13
+    point: {x: -91, y: 112}
+    endStyle: 0
+  - id: N15
+    point: {x: -129.66295, y: 51.869457}
+    endStyle: 0
+  - id: N16
+    point: {x: -118.612755, y: -14.643897}
+    endStyle: 0
+  - id: N17
+    point: {x: -152.89357, y: 19.503439}
+    endStyle: 0
+  - id: N18
+    point: {x: -126.4151, y: 32.319984}
+    endStyle: 0
+  - id: N03
+    point: {x: 31, y: 107}
+    endStyle: 0
+  - id: N04
+    point: {x: -81.723526, y: -14.517431}
+    endStyle: 0
+  - id: N19
+    point: {x: -89.89468, y: 42.924633}
+    endStyle: 0
+  - id: N20
+    point: {x: -120.75219, y: 103.842606}
+    endStyle: 0
+  - id: N21
+    point: {x: -124.89255, y: 79.693405}
+    endStyle: 0
+  - id: N22
+    point: {x: -89, y: 75}
+    endStyle: 0
+  - id: N23
+    point: {x: -124.802216, y: 22.61167}
+    endStyle: 0
+  - id: N24
+    point: {x: -86, y: 15}
+    endStyle: 0
+  - id: N25
+    point: {x: -128, y: 38}
+    endStyle: 0
+  - id: N26
+    point: {x: -104, y: 34}
+    endStyle: 0
+  - id: N27
+    point: {x: 6, y: 14}
+    endStyle: 0
+  - id: N28
+    point: {x: -0.29582956, y: 108.282616}
+    endStyle: 0
+  - id: N29
+    point: {x: -15, y: 14}
+    endStyle: 0
+  - id: N30
+    point: {x: -5, y: 79}
+    endStyle: 0
+  - id: N31
+    point: {x: -45, y: 78}
+    endStyle: 0
+  - id: N32
+    point: {x: -40.09933, y: 14.335277}
+    endStyle: 0
+  - id: N14
+    point: {x: -43.57244, y: 50.55207}
+    endStyle: 0
+  - id: N33
+    point: {x: 81, y: 80}
+    endStyle: 0
+  streets:
+  - id: R01
+    start: N01
+    end: N09
+    type: 0
+    laneCount: 4
+    splitGroup: b4eabb56704e4266824435dedb2b7d12
+    startApproach: 
+    endApproach: 
+    startWidth: 14.5
+    endWidth: 14.5
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 22.489914, y: 0.078089714}
+    endHandle: {x: -22.73053, y: -0.078089714}
+    knots: []
+    lineMarks:
+    - track: 0
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 1
+        first: 2
+        second: 2
+        width: 0.11
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 0
+      entire: 0
+      from: 57.92542
+      to: 63.72177
+      style:
+        colour: 1
+        first: 0
+        second: 0
+        width: 0.11
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: -100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 55.775505
+      to: 56.38504
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 1
+      entire: 0
+      from: 8.988683
+      to: 53.988514
+      style:
+        colour: 0
+        first: 2
+        second: 0
+        width: 0.11
+        separation: 0.1
+        dash: 3
+        gap: 4
+    - track: -1
+      entire: 0
+      from: 15.011163
+      to: 56.760853
+      style:
+        colour: 0
+        first: 2
+        second: 0
+        width: 0.11
+        separation: 0.1
+        dash: 3
+        gap: 4
+    explicitLineTracks: 01000000ffffffff
+    surfaceMarks:
+    - id: 6f5402dac10546939df088d2d8940866
+      stopLine: 
+      kind: 1
+      station: 55.987637
+      forward: 1
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 6
+      angle: 0
+      offset: 0.4
+      strokeWidth: 0.15
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: b9642f26337c491ea9e4a14a09ec2360
+      stopLine: 
+      kind: 9
+      station: 59.39651
+      forward: 1
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 0
+      angle: 0
+      offset: 0
+      strokeWidth: 0.4
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: d785297b7ce540ff8ba36411013f854d
+      stopLine: 
+      kind: 0
+      station: 56.739353
+      forward: 1
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 6.6
+      angle: 0
+      offset: 0.4
+      strokeWidth: 0.4
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: 1b88ac028f924376851617fe5ac59d49
+      stopLine: 
+      kind: 9
+      station: 8.058542
+      forward: 1
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 13
+      angle: 0
+      offset: -0.2
+      strokeWidth: 0.4
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: 465459311e8044a1b4754f9eac54d249
+      stopLine: 
+      kind: 1
+      station: 11.011196
+      forward: 0
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 6
+      angle: 0
+      offset: 0.4
+      strokeWidth: 0.15
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: 3c210539813a426ab3a3e5596c6ce430
+      stopLine: 
+      kind: 0
+      station: 10.511199
+      forward: 0
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 6.6
+      angle: 0
+      offset: 0.4
+      strokeWidth: 0.4
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    dashOffset: 0
+  - id: R04
+    start: N01
+    end: N07
+    type: 0
+    laneCount: 2
+    splitGroup: 935520e8e0054adcb5a7823988539c46
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: -6.936737, y: 2.0947742}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 6.7214355, y: 11.117496}
+    endHandle: {x: -6.7214355, y: -11.117496}
+    knots: []
+    lineMarks:
+    - track: -100
+      entire: 0
+      from: 0
+      to: 38.974186
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 0
+      to: 38.974186
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 9cffffff64000000
+    surfaceMarks:
+    - id: 63a0be599d4246b3a5fff5af5e86fbbd
+      stopLine: 
+      kind: 0
+      station: 10.827575
+      forward: 0
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 3.6
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.3
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: d6d7c8b81c264179949a47e3703b7ca5
+      stopLine: 
+      kind: 0
+      station: 36.72075
+      forward: 1
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 3.6
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.3
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: a6e604a72780407788f39e9a73c79f32
+      stopLine: 
+      kind: 1
+      station: 11.157741
+      forward: 0
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 0
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.15
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    dashOffset: 0
+  - id: R05
+    start: N01
+    end: N06
+    type: 0
+    laneCount: 2
+    splitGroup: 2dde396b651b40f5b4e0951ee0787033
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: -6.549759, y: -1.8937683}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks:
+    - track: -100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 0
+      entire: 0
+      from: 13.102076
+      to: 55.50409
+      style:
+        colour: 1
+        first: 2
+        second: 2
+        width: 0.11
+        separation: 0.1
+        dash: 4
+        gap: 4
+    explicitLineTracks: 00000000
+    surfaceMarks:
+    - id: a544d038667b4dd097415f7af63adf24
+      stopLine: 
+      kind: 0
+      station: 16.209549
+      forward: 0
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 0
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.36
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: 2aa6b4f0f4fd4832a72ed09dc63a8a08
+      stopLine: 
+      kind: 1
+      station: 16.721052
+      forward: 0
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 0
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.15
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    dashOffset: 0
+  - id: R06
+    start: N07
+    end: N05
+    type: 0
+    laneCount: 2
+    splitGroup: 935520e8e0054adcb5a7823988539c46
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 10.590805, y: 17.51758}
+    endHandle: {x: -10.590805, y: -17.517582}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R07
+    start: N07
+    end: N08
+    type: 0
+    laneCount: 1
+    splitGroup: 9a0a960af93c4520b8089141f4da3344
+    startApproach: 
+    endApproach: 
+    startWidth: 3.2
+    endWidth: 3.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R08
+    start: N09
+    end: N16
+    type: 0
+    laneCount: 4
+    splitGroup: b4eabb56704e4266824435dedb2b7d12
+    startApproach: 
+    endApproach: 
+    startWidth: 14.5
+    endWidth: 14.5
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 11.821182, y: 0.040611267}
+    endHandle: {x: -11.845589, y: -0.040611267}
+    knots: []
+    lineMarks:
+    - track: 0
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 1
+        first: 2
+        second: 2
+        width: 0.11
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: -100
+      entire: 0
+      from: 0
+      to: 35.507336
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 0
+      to: 35.507336
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: -1
+      entire: 0
+      from: 14.880132
+      to: 35.507336
+      style:
+        colour: 0
+        first: 2
+        second: 0
+        width: 0.11
+        separation: 0.1
+        dash: 3
+        gap: 4
+    - track: 1
+      entire: 0
+      from: 10.3587055
+      to: 35.507336
+      style:
+        colour: 0
+        first: 2
+        second: 0
+        width: 0.11
+        separation: 0.1
+        dash: 3
+        gap: 4
+    explicitLineTracks: 9cffffff64000000ffffffff01000000
+    surfaceMarks:
+    - id: 01d3bbc8984c4866a80d279151cf2849
+      stopLine: 
+      kind: 9
+      station: 7.995057
+      forward: 1
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 0
+      angle: 0
+      offset: 0
+      strokeWidth: 0.4
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: fe687abde9e54fc2bf638ba98503be58
+      stopLine: 
+      kind: 0
+      station: 11.199778
+      forward: 0
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 0
+      angle: 0
+      offset: 0.2
+      strokeWidth: 0.3
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: 4c4eb1388482402e83cf6603e2bd7b8c
+      stopLine: 
+      kind: 1
+      station: 11.631868
+      forward: 0
+      lane: 1
+      lanes: 2
+      length: 3
+      width: 6
+      angle: 0
+      offset: 0.2
+      strokeWidth: 0.15
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    dashOffset: 0
+  - id: R09
+    start: N09
+    end: N11
+    type: 0
+    laneCount: 2
+    splitGroup: 9e06201c0b8a4ef38de06e332565240f
+    startApproach: 
+    endApproach: 
+    startWidth: 7.5
+    endWidth: 7.5
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks:
+    - track: 100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: -100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 
+    surfaceMarks:
+    - id: d77af9d4560c4f74b00c102e173fd13b
+      stopLine: 
+      kind: 0
+      station: 11.155938
+      forward: 0
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 3.6
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.28
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    - id: 202e093c803c44ff88ac181eec8ab678
+      stopLine: 
+      kind: 9
+      station: 10.015851
+      forward: 1
+      lane: 1
+      lanes: 1
+      length: 1.65
+      width: 7
+      angle: 0
+      offset: 0
+      strokeWidth: 0.3
+      stripeGap: 0.4
+      symbol: 1
+      borders: 15
+    - id: cf74a516aee942dd8e97c89305b6a938
+      stopLine: 
+      kind: 1
+      station: 11.513679
+      forward: 0
+      lane: 1
+      lanes: 1
+      length: 3
+      width: 3.4
+      angle: 0
+      offset: 0.25
+      strokeWidth: 0.15
+      stripeGap: 0.6
+      symbol: 1
+      borders: 15
+    dashOffset: 0
+  - id: R10
+    start: N11
+    end: N17
+    type: 0
+    laneCount: 2
+    splitGroup: 9e06201c0b8a4ef38de06e332565240f
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0.40135193, y: 4.507451}
+    endHandle: {x: -0.40135193, y: -4.507451}
+    knots: []
+    lineMarks:
+    - track: -100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 1
+      from: 0
+      to: 0
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R11
+    start: N08
+    end: N11
+    type: 0
+    laneCount: 1
+    splitGroup: f06cefada0f548a094357267a9243425
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R12
+    start: N12
+    end: N10
+    type: 0
+    laneCount: 2
+    splitGroup: 9e06201c0b8a4ef38de06e332565240f
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R13
+    start: N05
+    end: N12
+    type: 0
+    laneCount: 2
+    splitGroup: e1a3075c98914f2c9e7de9515674bb23
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R14
+    start: N05
+    end: N08
+    type: 0
+    laneCount: 1
+    splitGroup: 70a8aa5b693843c48c830567790414c3
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R15
+    start: N10
+    end: N20
+    type: 0
+    laneCount: 2
+    splitGroup: 62e91c3b5eb14751bec3b720a72c9753
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0.6033783, y: -0.09181976}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 7.214813, y: 1.9781418}
+    endHandle: {x: -7.214813, y: -1.9781418}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R17
+    start: N12
+    end: N15
+    type: 0
+    laneCount: 2
+    splitGroup: 50c85bc2791c4feda28e1c11de422c99
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 6.779022, y: -0.04351425}
+    endHandle: {x: -6.779007, y: 0.04351425}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R18
+    start: N15
+    end: N19
+    type: 0
+    laneCount: 2
+    splitGroup: 50c85bc2791c4feda28e1c11de422c99
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 13.256088, y: -2.9816093}
+    endHandle: {x: -13.256088, y: 2.9816093}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R19
+    start: N16
+    end: N04
+    type: 0
+    laneCount: 4
+    splitGroup: b4eabb56704e4266824435dedb2b7d12
+    startApproach: 
+    endApproach: 
+    startWidth: 14.5
+    endWidth: 14.5
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 12.295944, y: 0.042155266}
+    endHandle: {x: -12.291687, y: -0.042155266}
+    knots: []
+    lineMarks:
+    - track: 0
+      entire: 0
+      from: 0
+      to: 36.88945
+      style:
+        colour: 1
+        first: 2
+        second: 2
+        width: 0.11
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 0
+      to: 36.889454
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: -100
+      entire: 0
+      from: 0
+      to: 36.889454
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 640000009cffffff
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R20
+    start: N15
+    end: N25
+    type: 0
+    laneCount: 1
+    splitGroup: fbac297c3d5f4f8892be414936b596e5
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0.61538696, y: -3.704197}
+    endHandle: {x: -0.6153946, y: 3.704197}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R21
+    start: N17
+    end: N12
+    type: 0
+    laneCount: 2
+    splitGroup: 9e06201c0b8a4ef38de06e332565240f
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0.9645233, y: 10.832186}
+    endHandle: {x: -0.9645233, y: -10.832188}
+    knots: []
+    lineMarks:
+    - track: -100
+      entire: 0
+      from: 0
+      to: 32.625126
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 0
+      to: 32.625126
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 9cffffff64000000
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R22
+    start: N18
+    end: N23
+    type: 0
+    laneCount: 1
+    splitGroup: fbac297c3d5f4f8892be414936b596e5
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0.5376282, y: -3.236105}
+    endHandle: {x: -0.5376282, y: 3.236105}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R23
+    start: N17
+    end: N18
+    type: 0
+    laneCount: 1
+    splitGroup: 4602c66236f9435eac7de52c783370db
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R02
+    start: N13
+    end: N28
+    type: 0
+    laneCount: 2
+    splitGroup: 1bbc7817783d4d5c873ac775d6f70944
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 30.234726, y: -1.2391281}
+    endHandle: {x: -30.234722, y: 1.2391281}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R03
+    start: N04
+    end: N02
+    type: 0
+    laneCount: 4
+    splitGroup: b4eabb56704e4266824435dedb2b7d12
+    startApproach: 
+    endApproach: 
+    startWidth: 14.5
+    endWidth: 14.5
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks:
+    - track: 0
+      entire: 0
+      from: 0
+      to: 93.30368
+      style:
+        colour: 1
+        first: 2
+        second: 2
+        width: 0.11
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 0
+      to: 187.72424
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: -100
+      entire: 0
+      from: 0
+      to: 187.72424
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 640000009cffffff
+    surfaceMarks: []
+    dashOffset: 36.88945
+  - id: R24
+    start: N04
+    end: N24
+    type: 0
+    laneCount: 2
+    splitGroup: 2fa21a7395384e94ab55104519f8a504
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: -1.6565781, y: 11.645519}
+    endHandle: {x: 1.6565781, y: -11.64552}
+    knots: []
+    lineMarks:
+    - track: -100
+      entire: 0
+      from: 0
+      to: 29.825638
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    - track: 100
+      entire: 0
+      from: 0
+      to: 29.825638
+      style:
+        colour: 2
+        first: 1
+        second: 0
+        width: 0.09
+        separation: 0.1
+        dash: 4
+        gap: 6
+    explicitLineTracks: 9cffffff64000000
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R25
+    start: N19
+    end: N22
+    type: 0
+    laneCount: 2
+    splitGroup: 09f69642d3604b13965cd03e119d42b1
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: -0.13405609, y: 8.377777}
+    endHandle: {x: 0.13405609, y: -8.377773}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R26
+    start: N20
+    end: N13
+    type: 0
+    laneCount: 2
+    splitGroup: 62e91c3b5eb14751bec3b720a72c9753
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 9.917397, y: 2.7191315}
+    endHandle: {x: -9.917397, y: -2.7191315}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 22.443235
+  - id: R27
+    start: N15
+    end: N21
+    type: 0
+    laneCount: 1
+    splitGroup: 39fbef95e27345b985e749891f279e39
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 1.5901337, y: 9.274651}
+    endHandle: {x: -1.5901337, y: -9.274651}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R28
+    start: N21
+    end: N20
+    type: 0
+    laneCount: 1
+    splitGroup: 39fbef95e27345b985e749891f279e39
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 1.3801193, y: 8.049736}
+    endHandle: {x: -1.3801193, y: -8.049736}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 28.229923
+  - id: R29
+    start: N22
+    end: N13
+    type: 0
+    laneCount: 2
+    splitGroup: 09f69642d3604b13965cd03e119d42b1
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: -0.23438263, y: 14.6473465}
+    endHandle: {x: 0.23438263, y: -14.6473465}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 25.136549
+  - id: R30
+    start: N21
+    end: N22
+    type: 0
+    laneCount: 1
+    splitGroup: 4ddc10bd641e47b5bb218f4cd7f8d10f
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R31
+    start: N23
+    end: N16
+    type: 0
+    laneCount: 1
+    splitGroup: fbac297c3d5f4f8892be414936b596e5
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 2.0631561, y: -12.418521}
+    endHandle: {x: -2.0631485, y: 12.418523}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 9.84138
+  - id: R32
+    start: N24
+    end: N19
+    type: 0
+    laneCount: 2
+    splitGroup: 2fa21a7395384e94ab55104519f8a504
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: -1.0671387, y: 7.501835}
+    endHandle: {x: 1.0671387, y: -7.501835}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 35.28826
+  - id: R33
+    start: N23
+    end: N24
+    type: 0
+    laneCount: 1
+    splitGroup: 8cbd58fd7a864677a9d8bacff8057aea
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R34
+    start: N25
+    end: N18
+    type: 0
+    laneCount: 1
+    splitGroup: fbac297c3d5f4f8892be414936b596e5
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0.4672165, y: -2.812294}
+    endHandle: {x: -0.46722412, y: 2.812294}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 11.264904
+  - id: R35
+    start: N25
+    end: N26
+    type: 0
+    laneCount: 1
+    splitGroup: 19535a16f852446a835887bbc8a29a8e
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R36
+    start: N24
+    end: N32
+    type: 0
+    laneCount: 1
+    splitGroup: 6c16614482864dbb824fdd7bffed5ac4
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 17.617287, y: -0.19149113}
+    endHandle: {x: -14.783985, y: 0.2282772}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R37
+    start: N28
+    end: N03
+    type: 0
+    laneCount: 2
+    splitGroup: 1bbc7817783d4d5c873ac775d6f70944
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 10.431943, y: -0.427536}
+    endHandle: {x: -10.431944, y: 0.427536}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 90.7803
+  - id: R38
+    start: N29
+    end: N27
+    type: 0
+    laneCount: 1
+    splitGroup: 6c16614482864dbb824fdd7bffed5ac4
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 3.8101048, y: -0.04141426}
+    endHandle: {x: -3.8101046, y: 0.04141426}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 80.57443
+  - id: R39
+    start: N28
+    end: N30
+    type: 0
+    laneCount: 2
+    splitGroup: 486f51dd509c4765bbf73bcacd900747
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: -1.8948879, y: -12.149948}
+    endHandle: {x: 1.8948879, y: 12.149956}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R40
+    start: N30
+    end: N29
+    type: 0
+    laneCount: 2
+    splitGroup: 486f51dd509c4765bbf73bcacd900747
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: -3.0065026, y: -19.277584}
+    endHandle: {x: 3.0065022, y: 19.277584}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 36.890472
+  - id: R41
+    start: N22
+    end: N31
+    type: 0
+    laneCount: 2
+    splitGroup: 333934db5e254fe8875e9a87e563e167
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 14.951027, y: 0.6693497}
+    endHandle: {x: -14.951023, y: -0.6693497}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R42
+    start: N31
+    end: N30
+    type: 0
+    laneCount: 2
+    splitGroup: 333934db5e254fe8875e9a87e563e167
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 13.154427, y: 0.58891296}
+    endHandle: {x: -13.1544285, y: -0.58891296}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 44.89801
+  - id: R43
+    start: N32
+    end: N29
+    type: 0
+    laneCount: 1
+    splitGroup: 6c16614482864dbb824fdd7bffed5ac4
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 7.753372, y: -0.11971855}
+    endHandle: {x: -9.239275, y: 0.100426674}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 45.905537
+  - id: R44
+    start: N31
+    end: N14
+    type: 0
+    laneCount: 1
+    splitGroup: 30b4e65a87f642938dc1922db61e2510
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0.6237793, y: -6.5046463}
+    endHandle: {x: -0.6237793, y: 6.5046463}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R16
+    start: N14
+    end: N32
+    type: 0
+    laneCount: 1
+    splitGroup: 30b4e65a87f642938dc1922db61e2510
+    startApproach: 
+    endApproach: 
+    startWidth: 4.2
+    endWidth: 4.2
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 1.1577034, y: -12.072266}
+    endHandle: {x: -1.1577034, y: 12.072265}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 19.603462
+  - id: R45
+    start: N19
+    end: N14
+    type: 0
+    laneCount: 2
+    splitGroup: c3fe11fa5f04465ba24311ae37e2ff30
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  - id: R46
+    start: N30
+    end: N33
+    type: 0
+    laneCount: 2
+    splitGroup: 3c7885cc2ad24ccb86fe35566461c4cc
+    startApproach: 
+    endApproach: 
+    startWidth: 8
+    endWidth: 8
+    startOffset: {x: 0, y: 0}
+    endOffset: {x: 0, y: 0}
+    startHandle: {x: 0, y: 0}
+    endHandle: {x: 0, y: 0}
+    knots: []
+    lineMarks: []
+    explicitLineTracks: 
+    surfaceMarks: []
+    dashOffset: 0
+  corners:
+  - node: N01
+    first: R05
+    second: R01
+    type: 3
+    radius: 2
+    firstCut: 1.8491678
+    secondCut: 4.1718864
+    firstHandle: 1.45
+    secondHandle: 1.636
+    hasFold: 0
+    foldOffset: {x: 0, y: 0}
+  - node: N25
+    first: R34
+    second: R35
+    type: 3
+    radius: 2
+    firstCut: 0.46856305
+    secondCut: 3.1479251
+    firstHandle: 0.65
+    secondHandle: 0.65
+    hasFold: 0
+    foldOffset: {x: 0, y: 0}
+  - node: N11
+    first: R11
+    second: R09
+    type: 3
+    radius: 2
+    firstCut: 4.6553235
+    secondCut: 0.69362646
+    firstHandle: 0.13153163
+    secondHandle: 1.0674726
+    hasFold: 0
+    foldOffset: {x: 0, y: 0}
+  signalPlans:
+  - node: N01
+    enabled: 1
+    phaseA:
+      green: 18
+      amber: 2
+      clearance: 2
+    phaseB:
+      green: 18
+      amber: 2
+      clearance: 2
+    offset: 0
+    approaches:
+    - id: R04:start
+      stopLine: 63a0be599d4246b3a5fff5af5e86fbbd
+      queueBox: a6e604a72780407788f39e9a73c79f32
+      crosswalk: 
+      farOnNearOf: 
+      group: 1
+      near:
+        enabled: 1
+        customPole: 1
+        poleOffset: {x: 0.17243765, y: 5.6855702}
+        height: 5.2
+        arm: 2
+        yaw: 0
+      far:
+        enabled: 0
+        customPole: 0
+        poleOffset: {x: 0, y: 0}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+    - id: R01:start
+      stopLine: 3c210539813a426ab3a3e5596c6ce430
+      queueBox: 465459311e8044a1b4754f9eac54d249
+      crosswalk: 1b88ac028f924376851617fe5ac59d49
+      farOnNearOf: 
+      group: 2
+      near:
+        enabled: 1
+        customPole: 1
+        poleOffset: {x: -0.039518267, y: 3.2822}
+        height: 6
+        arm: 2.5
+        yaw: 0
+      far:
+        enabled: 0
+        customPole: 0
+        poleOffset: {x: 0, y: 0}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+    - id: R05:start
+      stopLine: a544d038667b4dd097415f7af63adf24
+      queueBox: 2aa6b4f0f4fd4832a72ed09dc63a8a08
+      crosswalk: 
+      farOnNearOf: 
+      group: 1
+      near:
+        enabled: 1
+        customPole: 1
+        poleOffset: {x: -0.290205, y: 1.178723}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+      far:
+        enabled: 0
+        customPole: 0
+        poleOffset: {x: 0, y: 0}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+  - node: N09
+    enabled: 1
+    phaseA:
+      green: 18
+      amber: 3
+      clearance: 2
+    phaseB:
+      green: 18
+      amber: 3
+      clearance: 2
+    offset: 0
+    approaches:
+    - id: R01:end
+      stopLine: d785297b7ce540ff8ba36411013f854d
+      queueBox: 6f5402dac10546939df088d2d8940866
+      crosswalk: b9642f26337c491ea9e4a14a09ec2360
+      farOnNearOf: R08:start
+      group: 1
+      near:
+        enabled: 1
+        customPole: 1
+        poleOffset: {x: 0.071058884, y: 3.2450142}
+        height: 5.2
+        arm: 3.6
+        yaw: 0
+      far:
+        enabled: 1
+        customPole: 0
+        poleOffset: {x: 0, y: 0}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+    - id: R09:start
+      stopLine: d77af9d4560c4f74b00c102e173fd13b
+      queueBox: cf74a516aee942dd8e97c89305b6a938
+      crosswalk: 
+      farOnNearOf: 
+      group: 2
+      near:
+        enabled: 1
+        customPole: 1
+        poleOffset: {x: 0.25569162, y: 1.423035}
+        height: 5.2
+        arm: 2.6
+        yaw: 0
+      far:
+        enabled: 0
+        customPole: 0
+        poleOffset: {x: 0, y: 0}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+    - id: R08:start
+      stopLine: fe687abde9e54fc2bf638ba98503be58
+      queueBox: 4c4eb1388482402e83cf6603e2bd7b8c
+      crosswalk: 01d3bbc8984c4866a80d279151cf2849
+      farOnNearOf: R01:end
+      group: 1
+      near:
+        enabled: 1
+        customPole: 1
+        poleOffset: {x: -0.38069263, y: 3.3829954}
+        height: 5.2
+        arm: 3.6
+        yaw: 0
+      far:
+        enabled: 1
+        customPole: 0
+        poleOffset: {x: 0, y: 0}
+        height: 5.2
+        arm: 1.35
+        yaw: 0
+  buildings:
+  - id: B02
+    model: tb_danchi_4f_01
+    point: {x: -183.5, y: -1}
+    yaw: 180.54147
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+  - id: B03
+    model: district-corner-building
+    point: {x: -211.75, y: -1.25}
+    yaw: 240.86372
+    corner:
+      angle: 59.09072
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 3.4922342, y: 5.801825}
+      floors: 5
+  - id: B06
+    model: tb_pencil_building_6f_01
+    point: {x: -205, y: -0.25}
+    yaw: 179.85434
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+  - id: B07
+    model: tb_pencil_building_6f_01
+    point: {x: -200, y: -0.25}
+    yaw: 179.67938
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+  - id: B01
+    model: JoinedApartment
+    point: {x: -188.25, y: 10}
+    yaw: 8.488322
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+  - id: B04
+    model: tb_shop_house_3f_01_c
+    point: {x: -175.75, y: 9.75}
+    yaw: 91.94221
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+  - id: B08
+    model: JoinedApartmentThree
+    point: {x: -200.5, y: 12.25}
+    yaw: 7.3374267
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+  - id: B05
+    model: JoinedApartment
+    point: {x: -164.5, y: 0.75}
+    yaw: 89.85741
+    corner:
+      angle: 90
+      radius: 1.7
+      left: 11
+      right: 13
+      rearOffset: {x: 0, y: 0}
+      floors: 5
+--- !u!4 &1072073130
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1072073128}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1660057539 &9223372036854775807
+SceneRoots:
+  m_ObjectHideFlags: 0
+  m_Roots:
+  - {fileID: 1072073130}

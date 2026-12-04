@@ -79,14 +79,23 @@ namespace AIT.Riding
         void UpdateDesktopLook()
         {
             var keyboard = Keyboard.current;
-            if (session.Running && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
-                session.Pause("Desktop view released");
-            if (!desktopHasFocus || !session.Running || session.Inspecting || session.SetupUI.IsOpen || Mouse.current == null)
+            bool parkedLook = session.districtMap && session.districtMap.ParkedLook;
+            if ((session.Running || parkedLook) && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+            {
+                if (parkedLook) session.SetupUI.Open();
+                else session.Pause("Desktop view released");
+                return;
+            }
+            if (!desktopHasFocus || (!session.Running && !parkedLook) || session.Inspecting || session.SetupUI.IsOpen || Mouse.current == null)
             { ReleaseDesktopPointer(); return; }
             // The Editor can release a locked cursor itself (for example with Esc).
             // Pause rather than immediately taking the pointer back from the user.
             if (desktopPointerCaptured && Cursor.lockState != CursorLockMode.Locked)
-            { session.Pause("Desktop pointer released"); ReleaseDesktopPointer(); return; }
+            {
+                if (parkedLook) session.SetupUI.Open();
+                else session.Pause("Desktop pointer released");
+                ReleaseDesktopPointer(); return;
+            }
             if (!desktopPointerCaptured)
             {
                 Cursor.lockState = CursorLockMode.Locked;
@@ -126,13 +135,14 @@ namespace AIT.Riding
             Status = running ? "VR connected" : "Waiting for XR display to become active";
         }
 
-        public void ResetDesktopView()
+        public void ResetDesktopView(bool useProfileAngles = true)
         {
             if (Mode != RideDisplayMode.Desktop) return;
             session.trackingOrigin.localPosition = Vector3.zero;
             session.trackingOrigin.localRotation = Quaternion.identity;
             session.headCamera.transform.localPosition = session.Settings.seatedEyePosition;
-            desktopPitch = session.Settings.desktopLookPitch; desktopYaw = session.Settings.desktopLookYaw;
+            desktopPitch = useProfileAngles ? session.Settings.desktopLookPitch : 0;
+            desktopYaw = useProfileAngles ? session.Settings.desktopLookYaw : 0;
             session.headCamera.transform.localRotation = Quaternion.Euler(desktopPitch, desktopYaw, 0);
         }
         void OnDestroy()

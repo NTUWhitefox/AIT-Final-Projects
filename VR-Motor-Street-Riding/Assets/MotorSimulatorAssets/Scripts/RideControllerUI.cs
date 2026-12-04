@@ -25,6 +25,7 @@ namespace AIT.Riding
             var module = GetComponent<XRUIInputModule>();
             module.enableXRInput = true;
             module.enableMouseInput = module.enableTouchInput = module.enableGamepadInput = module.enableJoystickInput = false;
+            module.trackedScrollDeltaMultiplier = .2f;
             var manager = gameObject.AddComponent<XRInteractionManager>();
             lineMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
             lineMaterial.SetColor("_BaseColor", new Color(.2f, .9f, 1));
@@ -54,6 +55,10 @@ namespace AIT.Riding
             press.inputActionValue.AddBinding(device + "/{Trigger}");
             actions.Add(press.inputActionPerformed); actions.Add(press.inputActionValue);
             ray.uiPressInput = press;
+            var scroll = new XRInputValueReader<Vector2>("UI Scroll", XRInputValueReader.InputSourceMode.InputAction);
+            scroll.inputAction.AddBinding(device + "/{Primary2DAxis}");
+            actions.Add(scroll.inputAction);
+            ray.uiScrollInput = scroll;
             var line = obj.AddComponent<LineRenderer>(); line.sharedMaterial = lineMaterial;
             var visual = obj.AddComponent<XRInteractorLineVisual>(); visual.lineWidth = .003f;
             rays.Add(ray); obj.SetActive(true);

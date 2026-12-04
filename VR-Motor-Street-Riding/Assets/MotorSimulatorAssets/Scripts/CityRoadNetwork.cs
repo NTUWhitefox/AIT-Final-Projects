@@ -36,6 +36,13 @@ namespace AIT.Riding
         public Rect bounds;
         public Vector3[] boundary;
     }
+    [Serializable] public sealed class CityRoadEventSite
+    {
+        public string id, kind, junction, from, to;
+        public float startMetres, endMetres;
+        public Vector3 start, end;
+        public float approachYaw;
+    }
     // The authored source for road geometry, traffic, stop lines and routes.
     [CreateAssetMenu(menuName = "AIT/City Road Network")]
     public sealed class CityRoadNetwork : ScriptableObject
@@ -51,6 +58,7 @@ namespace AIT.Riding
         public CityLaneDefinition[] lanes;
         public CityMovementDefinition[] movements;
         public CityRoadArea[] authoredRoadAreas;
+        public CityRoadEventSite[] eventSites;
         public Vector3[] roadBarrierEndpoints;
         public bool HasRoadBarriers => roadBarrierEndpoints != null && roadBarrierEndpoints.Length >= 2;
         public int[] routeNodes;

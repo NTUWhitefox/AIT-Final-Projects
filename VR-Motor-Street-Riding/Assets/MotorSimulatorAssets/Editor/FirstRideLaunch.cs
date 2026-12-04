@@ -1,5 +1,6 @@
 using System;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR.Management;
@@ -39,9 +40,38 @@ namespace AIT.Riding.Editor
             return false;
         }
 
+        public static void PlayCurrentScene(RideDisplayMode mode)
+        {
+            if (!HasRideScene()) RideScenes.OpenFirstRide();
+            if (!HasRideScene()) return;
+            if (mode == RideDisplayMode.Desktop) RefreshNavigationDistrict();
+            Prepare(mode);
+            EditorApplication.isPlaying = true;
+        }
+
+        static void RefreshNavigationDistrict()
+        {
+            var scene = SceneManager.GetActiveScene();
+            if (scene.path != RideScenes.NavigationDistrictPath || scene.isDirty || SceneManager.sceneCount != 1) return;
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                var ride = root.GetComponentInChildren<RideTestSession>(true);
+                if (!ride) continue;
+                // The scene may already have been open when the generated map was imported.
+                if (!ride.districtMap || !ride.districtMap.mapTexture) EditorSceneManager.OpenScene(scene.path);
+                return;
+            }
+        }
+
         static void Changed(PlayModeStateChange state)
         {
             if (state == PlayModeStateChange.EnteredEditMode) { Restore(); return; }
+            if (state == PlayModeStateChange.EnteredPlayMode && !Application.isBatchMode &&
+                SessionState.GetBool(Managed, false) && RideLaunchRequest.Mode == RideDisplayMode.Desktop)
+            {
+                EditorApplication.delayCall += FocusGameView;
+                return;
+            }
             if (state != PlayModeStateChange.ExitingEditMode || !HasRideScene()) return;
             if (SessionState.GetInt(Selected, -1) < 0)
             {
@@ -60,6 +90,13 @@ namespace AIT.Riding.Editor
             SessionState.SetBool(OriginalInit, xr.InitManagerOnStart);
             SessionState.SetBool(Managed, true);
             xr.InitManagerOnStart = false;
+        }
+
+        static void FocusGameView()
+        {
+            if (!EditorApplication.isPlaying) return;
+            var gameView = typeof(EditorWindow).Assembly.GetType("UnityEditor.GameView");
+            if (gameView != null) EditorWindow.FocusWindowIfItsOpen(gameView);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -112,13 +149,7 @@ namespace AIT.Riding.Editor
         }
         void Play(RideDisplayMode mode)
         {
-            try
-            {
-                if (!FirstRideLaunch.HasRideScene()) RideScenes.OpenFirstRide();
-                if (!FirstRideLaunch.HasRideScene()) return;
-                FirstRideLaunch.Prepare(mode);
-                EditorApplication.isPlaying = true;
-            }
+            try { FirstRideLaunch.PlayCurrentScene(mode); }
             catch (Exception e) { message = e.Message; }
         }
     }

@@ -101,7 +101,7 @@ public static class RidingManeuverUpdate
         RideLaunchRequest.Mode=RideDisplayMode.Desktop;
         var session=UnityEngine.Object.FindFirstObjectByType<RideTestSession>();
         typeof(RideTestSession).GetMethod("Awake",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).Invoke(session,null);
-        session.SetupUI.Buttons.Single(b=>b.name=="Tab4").onClick.Invoke();
+        session.SetupUI.Buttons.Single(b=>b.name=="Settings").onClick.Invoke();
         var canvas=session.SetupUI.MenuCanvas;
         canvas.GetComponent<UnityEngine.UI.CanvasScaler>().enabled=false;
         canvas.renderMode=RenderMode.WorldSpace;

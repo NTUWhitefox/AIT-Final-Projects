@@ -9,6 +9,7 @@ namespace AIT.Riding
         public TextMesh speedDisplay, pausedDisplay;
         public GameObject pausedPanel;
         public Transform handlebars, frontWheel, rearWheel;
+        public Transform leftBrakeLever, rightBrakeLever;
         [Min(.01f)] public float wheelRadius = .245f;
         public Renderer vignetteRenderer;
         public Shader vignetteShader;
@@ -43,6 +44,9 @@ namespace AIT.Riding
             }
             float steer = Inspecting ? inspectSteering : session.Model.steeringDegrees;
             if (handlebars) handlebars.localRotation = Quaternion.Euler(0, steer, 0);
+            float brakePull = Mathf.Clamp01(session.CurrentInput.brake) * 11;
+            if (leftBrakeLever) leftBrakeLever.localRotation = Quaternion.Euler(0, -brakePull, 0);
+            if (rightBrakeLever) rightBrakeLever.localRotation = Quaternion.Euler(0, brakePull, 0);
             float radius = wheelRadius > .01f ? wheelRadius : .245f;
             float rotationSpeed = Inspecting ? (inspectSpinWheels ? 120 : 0) : session.Model.speed / radius * Mathf.Rad2Deg;
             wheelAngle = Mathf.Repeat(wheelAngle + rotationSpeed * Time.deltaTime, 360);
@@ -69,6 +73,7 @@ namespace AIT.Riding
         void OnGUI()
         {
             if (!session.Settings || session.Display.Mode != RideDisplayMode.Desktop || !session.Settings.showOperatorPanel || session.SetupUI.IsOpen) return;
+            if (session.districtMap && session.districtMap.IsOpen) return;
             GUILayout.BeginArea(new Rect(12, 12, 340, Mathf.Min(Screen.height - 24, 310)), GUI.skin.box);
             GUILayout.Label("FIRST RIDE / operator");
             GUILayout.Label(session.Status);
@@ -82,7 +87,7 @@ namespace AIT.Riding
             {
                 if (GUILayout.Button("Start")) session.TryStart();
             }
-            if (GUILayout.Button("Setup / calibration / profiles (F2)")) session.SetupUI.Open();
+            if (GUILayout.Button("Ride menu (F2)")) session.SetupUI.Open();
             GUILayout.Space(8);
             GUILayout.Label($"Pilot discomfort: {rating}/10 (custom rating)");
             rating = Mathf.RoundToInt(GUILayout.HorizontalSlider(rating, 0, 10));

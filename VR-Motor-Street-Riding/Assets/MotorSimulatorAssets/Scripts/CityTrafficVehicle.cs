@@ -7,12 +7,18 @@ namespace AIT.Riding
     {
         public CityJunction junction;
         public float start, end, stop, approachYaw;
+        public float clear;
+        public bool phaseA;
         public int direction; // +1 right, -1 left
+        public int approachLane; // 0 undivided, 1 inner, 2 outer
+        public int movementId;
+        public int[] conflictingMovements;
     }
 
     public sealed class CityTrafficVehicle : MonoBehaviour
     {
         public RideTestSession session;
+        public DistrictTrafficFlow districtFlow;
         public Transform[] wheels;
         public Transform steeringAssembly, leaningVisual;
         public Color brakeEmission = Color.white;
@@ -36,7 +42,7 @@ namespace AIT.Riding
 
         void Awake() => Initialise();
         void OnEnable() { if (session) session.SessionEvent += OnSessionEvent; }
-        void OnDisable() { if (session) session.SessionEvent -= OnSessionEvent; if (reserved) reserved.Release(this); }
+        void OnDisable() { if (session) session.SessionEvent -= OnSessionEvent; ReleaseReservation(); }
         void OnSessionEvent(string name, string detail) { if (name == "stage_reset") ResetRoute(); }
         public void Initialise()
         {
@@ -52,11 +58,16 @@ namespace AIT.Riding
         }
         void ResetRoute()
         {
-            if (reserved) reserved.Release(this); reserved = null;
+            ReleaseReservation();
             Progress = initialProgress; Speed = SteeringDegrees = 0;
             if (steeringAssembly) steeringAssembly.localRotation = Quaternion.identity;
             if (leaningVisual) leaningVisual.localRotation = Quaternion.identity;
             if (distances != null) SetPose(Progress);
+        }
+        void ReleaseReservation()
+        {
+            if (reserved) reserved.Release(this);
+            reserved = null;
         }
         public void Sample(float progress, out Vector3 rearAxle, out float yaw, out float curvature)
         {
@@ -79,14 +90,19 @@ namespace AIT.Riding
         {
             float currentLap = Mathf.Floor(Progress / Length) * Length;
             foreach (var turn in turns)
-                if (currentLap + turn.end + 2 >= Progress) { lap = currentLap; return turn; }
+                if (currentLap + (districtFlow ? turn.clear : turn.end + 2) >= Progress) { lap = currentLap; return turn; }
             lap = currentLap + Length; return turns[0];
         }
         void FixedUpdate()
         {
             if (distances == null || (session && !session.Running)) return;
-            if (reserved && Progress > releaseAt) { reserved.Release(this); reserved = null; }
+            if (reserved && Progress > releaseAt) ReleaseReservation();
             var turn = NextTurn(out float lap);
+            float usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
+            Drive(turn, lap, usable);
+        }
+        float PreviewTravelLimit(CityTrafficTurn turn, float lap)
+        {
             float stop = lap + turn.stop;
             float usable = 1000;
             if (lap + turn.start - Progress < Mathf.Max(18, Speed * Speed / (2 * braking) + 9))
@@ -96,7 +112,31 @@ namespace AIT.Riding
                 if (!turn.junction.TryReserve(this, turn.approachYaw, committed)) usable = Mathf.Max(0, stop - Progress);
                 else { reserved = turn.junction; releaseAt = lap + turn.end + 3.5f; }
             }
-            usable = Mathf.Min(usable, ObstacleDistance());
+            return Mathf.Min(usable, ObstacleDistance());
+        }
+        float DistrictTravelLimit(CityTrafficTurn turn, float lap)
+        {
+            float usable = districtFlow.FreeDistance(this);
+            float stop = lap + turn.stop;
+            if (!turn.junction || Progress > lap + turn.clear) return usable;
+            float distanceToStop = stop - Progress;
+            float brakingDistance = Speed * Speed / (2 * braking) + Speed * Time.fixedDeltaTime;
+            if (distanceToStop > Mathf.Max(2.4f, brakingDistance + 1)) return usable;
+            bool committed = reserved == turn.junction && Progress > stop + .05f;
+            bool canClear = committed || (usable > Mathf.Max(0, distanceToStop) + .35f &&
+                districtFlow.ExitClear(this, lap + turn.end, lap + turn.clear));
+            if ((!reserved || reserved == turn.junction) && canClear &&
+                turn.junction.TryReserve(this, turn, committed))
+            {
+                reserved = turn.junction;
+                releaseAt = lap + turn.clear;
+                return usable;
+            }
+            if (reserved == turn.junction && !committed) ReleaseReservation();
+            return Mathf.Min(usable, Mathf.Max(0, distanceToStop));
+        }
+        void Drive(CityTrafficTurn turn, float lap, float usable)
+        {
             float target = cruiseKph / 3.6f;
             // Brake before the bend, using a 1.8 m/s² preview lateral envelope.
             for (float d = 0; d <= 22; d += 1)
@@ -108,6 +148,7 @@ namespace AIT.Riding
             float previousSpeed = Speed;
             Speed = Mathf.MoveTowards(Speed, target, (target < Speed ? braking : acceleration) * Time.fixedDeltaTime);
             float step = Mathf.Min(Speed * Time.fixedDeltaTime, usable);
+            if (districtFlow) Speed = Mathf.Min(Speed, step / Time.fixedDeltaTime);
             Progress += step; SetPose(Progress);
             Sample(Progress + .7f, out _, out _, out float curve);
             float requestedSteer = Mathf.Atan(wheelbase * curve) * Mathf.Rad2Deg;

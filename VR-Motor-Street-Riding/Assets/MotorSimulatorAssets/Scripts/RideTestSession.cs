@@ -17,9 +17,13 @@ namespace AIT.Riding
         public RideTelemetry telemetry;
         public RideWorldStreamer worldStreamer;
         public CityRoadNetwork roadNetwork;
+        public RideDistrictMap districtMap;
         public RideTestSettings Settings { get; private set; }
         public RideDisplay Display { get; private set; }
         public RideSetupUI SetupUI { get; private set; }
+        public RideNavigationTrial Navigation { get; private set; }
+        public RideHazardEvents Hazards { get; private set; }
+        public bool CanUseDistrictMap => !Navigation || !Navigation.Engaged;
         public bool Inspecting => GetComponent<RidePresentation>().Inspecting;
         public float StageSpeedCapKph => Settings.maximumSpeedKph;
         public PlanarScooterModel Model { get; } = new PlanarScooterModel();
@@ -49,6 +53,11 @@ namespace AIT.Riding
             Display = gameObject.AddComponent<RideDisplay>();
             Display.Configure(this, RideLaunchRequest.Mode);
             SetupUI = gameObject.AddComponent<RideSetupUI>();
+            if (districtMap && districtMap.mapTexture && Display.Mode == RideDisplayMode.Desktop) districtMap.Configure(this);
+            Navigation = GetComponent<RideNavigationTrial>();
+            if (Navigation) Navigation.Configure(this);
+            Hazards = GetComponent<RideHazardEvents>();
+            if (Hazards) Hazards.Configure(this);
             SetupUI.Configure(this);
             previousSource = Settings.inputSource;
             oldFixedStep = Time.fixedDeltaTime;
@@ -80,7 +89,7 @@ namespace AIT.Riding
             if (Running && Display.Mode == RideDisplayMode.VR && (!HeadTracked || !presenceOk))
                 Pause("Headset tracking lost or headset removed");
             if (CurrentInput.stopHeld) Pause("Emergency stop");
-            else if (CurrentInput.pausePressed)
+            else if (CurrentInput.pausePressed && !(districtMap && districtMap.IsOpen))
             {
                 if (Running) Pause("Rider paused");
                 else if (Display.Mode == RideDisplayMode.VR) SetupUI.Open();
@@ -146,10 +155,11 @@ namespace AIT.Riding
             else touchingRoadBarrier = false;
             Vector3 delta = Model.position - before;
             if (delta.sqrMagnitude > 0 && Physics.SphereCast(before + Vector3.up * 0.65f, vehicleRadius,
-                delta.normalized, out _, delta.magnitude + 0.03f, Physics.DefaultRaycastLayers,
+                delta.normalized, out var hit, delta.magnitude + 0.03f, Physics.DefaultRaycastLayers,
                 QueryTriggerInteraction.Ignore))
             {
                 Model.position = before;
+                if (Hazards) Hazards.NotifyContact(hit.collider.GetComponentInParent<RideHazardActor>());
                 Pause("Contact with test-area obstacle");
                 Emit("contact", "Sphere proxy; not a crash dynamics measurement");
             }
@@ -174,9 +184,15 @@ namespace AIT.Riding
             riderLean.localPosition = pivot - riderLean.localRotation * pivot;
         }
 
-        public bool TryStart()
+        public bool TryStart() => TryStart(false);
+        internal bool TryStartNavigation() => TryStart(true);
+
+        bool TryStart(bool launchNavigation)
         {
             if (Running) return true;
+            if (districtMap && districtMap.IsOpen) return false;
+            if (launchNavigation ? !Navigation || !Navigation.CanLaunch : Navigation && !Navigation.CanStart)
+                return RejectStart("請在導航測試頁選擇起點、終點，再按開始");
             if (Inspecting) return RejectStart("Leave exterior inspection before riding");
             if (!Display.Ready) return RejectStart(Display.Status);
             if(worldStreamer&&!worldStreamer.ReadyToStart(Model.position))
@@ -191,8 +207,14 @@ namespace AIT.Riding
             if (Display.Mode == RideDisplayMode.VR && !HeadTracked)
                 return RejectStart("Waiting for headset tracking");
             if (!Calibrated && !Calibrate()) return RejectStart(Status);
+            if (launchNavigation && Physics.CheckSphere(Navigation.Selected.Path[0] + Vector3.up * .65f,
+                .4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return RejectStart("起點目前有障礙物，請稍後再試");
+            if (launchNavigation) Navigation.BeginSelected();
+            if (districtMap) districtMap.Dismiss();
             SetupUI.Close();
             Running = true; Status = "Riding";
+            if (Navigation) Navigation.RideStarted();
             Emit("start", StageName);
             return true;
         }
@@ -218,20 +240,47 @@ namespace AIT.Riding
             }
         }
 
+        internal bool RelocateForMap(Vector3 point, float yaw)
+        {
+            if (Running || !CanUseDistrictMap || worldStreamer || !course.stages[StageIndex].freeRoam || !roadNetwork.IsDrivable(point, .65f))
+                return false;
+            if (Physics.CheckSphere(point + Vector3.up * .65f, .4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return false;
+            ResetVehicleAt(point, yaw);
+            Display.ResetDesktopView(useProfileAngles: false);
+            Status = "已傳送並停車。滑鼠轉頭，F2 開啟騎行選單。";
+            Emit("map_teleport", $"{point:F2}, {yaw:F1}°");
+            return true;
+        }
+
         public void ResetToStage(int index)
         {
             if (Running || course.stages == null || course.stages.Length == 0) return;
+            if (Navigation) Navigation.Cancel();
             StageIndex = Mathf.Clamp(index, 0, course.stages.Length - 1);
             var stage = course.stages[StageIndex];
-            Model.Reset(stage.spawnPosition, stage.spawnYaw);
+            ResetVehicleAt(stage.spawnPosition, stage.spawnYaw);
+            Status = $"{stage.name}: paused; calibrate if needed, then start";
+            waitingForWorld=worldStreamer&&!worldStreamer.ReadyToStart(Model.position);
+            Emit("stage_reset", stage.name);
+        }
+
+        internal void RelocateForNavigation(Vector3 point, float yaw)
+        {
+            GetComponent<RidePresentation>().StopInspection();
+            ResetVehicleAt(point, yaw);
+            if (Display.Mode == RideDisplayMode.Desktop) Display.ResetDesktopView();
+            Status = "導航測試起點";
+        }
+
+        void ResetVehicleAt(Vector3 point, float yaw)
+        {
+            Model.Reset(point, yaw);
             touchingRoadBarrier = false;
             previousPosition = Model.position; previousYaw = Model.yaw;
             BodyLean = CameraLean = 0;
             vehicleRoot.SetPositionAndRotation(Model.position, Quaternion.Euler(0, Model.yaw, 0));
-            Status = $"{stage.name}: paused; calibrate if needed, then start";
-            waitingForWorld=worldStreamer&&!worldStreamer.ReadyToStart(Model.position);
             throttleReleased = false;
-            Emit("stage_reset", stage.name);
         }
 
         public bool Calibrate()

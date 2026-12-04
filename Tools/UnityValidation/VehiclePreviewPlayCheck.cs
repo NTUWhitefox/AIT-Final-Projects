@@ -122,12 +122,12 @@ public static class VehiclePreviewPlayCheck
             }
             else if(phase==10 && elapsed>.3f)
             {
-                session.SetupUI.Buttons.Single(b=>b.name=="Tab4").onClick.Invoke();
+                session.SetupUI.Buttons.Single(b=>b.name=="Settings").onClick.Invoke();
                 session.SetupUI.Buttons.Single(b=>b.name=="ManeuverDefaults").onClick.Invoke();
                 session.SetupUI.Buttons.Single(b=>b.name=="SteeringLockPlus").onClick.Invoke();
                 Require(session.Settings.lowSpeedSteeringDegrees==40,"In-game maneuver control did not apply");
                 session.SetupUI.Buttons.Single(b=>b.name=="ManeuverDefaults").onClick.Invoke();
-                session.SetupUI.Buttons.Single(b=>b.name=="Tab0").onClick.Invoke();
+                session.SetupUI.Buttons.Single(b=>b.name=="Back").onClick.Invoke();
                 session.SetupUI.Buttons.Single(b=>b.name=="Start").onClick.Invoke();Next();
             }
             else if(phase==11 && elapsed>.4f)
