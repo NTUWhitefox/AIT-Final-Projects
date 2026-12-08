@@ -90,8 +90,7 @@ namespace AIT.Riding.Authoring
         public static DistrictLineStyle DefaultStyle(DistrictStreet street, int track)
         {
             if (IsEdge(track))
-                return new DistrictLineStyle(street.Shared ? DistrictPaintColour.Red : DistrictPaintColour.White,
-                    DistrictStroke.Solid) { width = .09f };
+                return new DistrictLineStyle(DistrictPaintColour.Red, DistrictStroke.Solid) { width = .09f };
             if (track == 0) return new DistrictLineStyle(DistrictPaintColour.Yellow, DistrictStroke.Solid) { width = .11f };
             return new DistrictLineStyle(DistrictPaintColour.White, DistrictStroke.Dashed) { width = .11f, dash = 3, gap = 4 };
         }

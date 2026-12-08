@@ -15,9 +15,10 @@ namespace AIT.Riding.Editor
         static readonly string[] StopDisplays = { "已選道路", "視窗附近", "關閉" };
         static readonly Color OutlineShadow = new(.05f, .09f, .12f, .94f);
         static readonly Color StopAccent = new(1f, .76f, .39f);
+        static readonly Color LockedAccent = new(1f, .72f, .24f);
 
         [SerializeField] int panelFont = 15;
-        [SerializeField] bool showRoadGuides = true, showGrid = true, displayExpanded;
+        [SerializeField] bool showRoadGuides = true, showGrid = true, showRoofContrast = true, displayExpanded;
         [SerializeField] StopLineDisplay stopLineDisplay = StopLineDisplay.SelectedRoad;
         readonly Dictionary<GUIStyle, GUIStyle> panelStyles = new();
         static GUIStyle sceneTag, scaleTag, stopTag;
@@ -134,6 +135,14 @@ namespace AIT.Riding.Editor
                 EditorApplication.delayCall += () => { if (this) { panelFont = nextFont; Repaint(); } };
             bool nextSurface = PanelToggle("即時路面", liveSurface);
             if (nextSurface != liveSurface) { liveSurface = nextSurface; Refresh(); }
+            bool nextRoofContrast = PanelToggle("俯視屋頂對比", showRoofContrast);
+            if (nextRoofContrast != showRoofContrast)
+            {
+                showRoofContrast = nextRoofContrast;
+                ClearBuildingVisuals();
+                SyncBuildingVisuals();
+                SceneView.RepaintAll();
+            }
             EditorGUI.BeginChangeCheck();
             showRoadGuides = PanelToggle("道路輪廓與節點", showRoadGuides);
             showDimensions = PanelToggle("尺寸與角度", showDimensions);
@@ -167,6 +176,19 @@ namespace AIT.Riding.Editor
                 Handles.color = Selected;
             }
             Handles.DrawWireDisc(at, Vector3.up, radius, selected ? 3 : 2);
+        }
+
+        static void DrawLockedEndpoint(Vector2 point, bool selected)
+        {
+            var at = DistrictGeometry.World(point, .08f);
+            float half = HandleUtility.GetHandleSize(at) * (selected ? .095f : .071f);
+            var diamond = new[] { at + Vector3.forward * half, at + Vector3.right * half,
+                at - Vector3.forward * half, at - Vector3.right * half };
+            using var colour = new Handles.DrawingScope(LockedAccent);
+            Handles.DrawAAConvexPolygon(diamond);
+            Handles.color = OutlineShadow;
+            Handles.DrawAAPolyLine(selected ? 3.5f : 2.5f,
+                diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]);
         }
 
         static float MarkPickDistance(Vector2 point, DistrictPaintGeometry.Placement placement, float halfDepth)

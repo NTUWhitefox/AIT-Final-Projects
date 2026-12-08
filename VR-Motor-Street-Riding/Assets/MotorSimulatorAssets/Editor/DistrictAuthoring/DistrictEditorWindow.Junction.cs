@@ -9,10 +9,11 @@ namespace AIT.Riding.Editor
 {
     public sealed partial class DistrictEditorWindow
     {
-        static readonly string[] SignalGroups = { "未分配", "A 相", "B 相" };
-        static readonly string[] SignalPreviews = { "A 綠", "A 黃", "全紅", "B 綠", "B 黃" };
+        static readonly string[] SignalGroups = { "未分配", "A 相", "B 相", "C 相", "D 相" };
         static readonly Color PhaseAColor = new(.37f, .70f, 1);
         static readonly Color PhaseBColor = new(1, .62f, .28f);
+        static readonly Color PhaseCColor = new(.83f, .57f, 1);
+        static readonly Color PhaseDColor = new(.44f, .85f, .62f);
         [SerializeField] string signalArm;
         [SerializeField] int signalPreview;
         [SerializeField] bool signalTimingExpanded, signalFindingsExpanded;
@@ -25,17 +26,12 @@ namespace AIT.Riding.Editor
         {
             signalBuildErrors.Clear();
             if (!draft) return;
-            foreach (var plan in draft.signalPlans.Where(plan => plan.enabled))
+            var layouts = draft.signalPlans.Where(plan => plan.enabled).Select(plan => DistrictSignalLayout.ForPlan(draft, geometry, plan))
+                .Concat(DistrictSignalLayout.ForPriorityControl(draft, geometry));
+            foreach (var layout in layouts)
             {
-                var node = draft.FindNode(plan.node);
-                if (node == null)
-                {
-                    signalBuildErrors.Add((plan.node, plan.node + " 的號誌找不到路口。"));
-                    continue;
-                }
-                var layout = new DistrictSignalLayout(draft, geometry, node);
                 signalBuildErrors.AddRange(layout.findings.Where(finding => finding.blocking)
-                    .Select(finding => (node.id, finding.text)));
+                    .Select(finding => (layout.node?.id ?? layout.plan?.node, finding.text)));
             }
         }
 
@@ -67,13 +63,23 @@ namespace AIT.Riding.Editor
 
         void ShowJunction()
         {
-            var nodes = draft.nodes.Where(node => geometry.junctions.Any(junction => junction.id == node.id) ||
-                draft.signalPlans.Any(plan => plan.node == node.id)).ToArray();
-            if (nodes.Length == 0) { PanelLabel("先接出至少三個進口的路口。", EditorStyles.wordWrappedLabel); return; }
+            var nodes = draft.nodes.Where(node =>
+            {
+                var junction = draft.JunctionAt(node.id);
+                return junction != null ? junction.Anchor == node.id : geometry.junctions.Any(area => area.id == node.id) ||
+                    draft.SignalPlanAt(node.id) != null;
+            }).ToArray();
+            if (nodes.Length == 0) { PanelLabel("先接出至少三個進口的道路節點。", EditorStyles.wordWrappedLabel); return; }
             int current = Array.FindIndex(nodes, node => node.id == selectedNode) + 1;
-            var names = nodes.Select(node => node.id + (draft.signalPlans.Any(plan => plan.enabled && plan.node == node.id) ? " · 有號誌" : ""))
-                .Prepend("選擇路口").ToArray();
-            int chosen = PanelPopup("路口", current, names);
+            var names = nodes.Select(node =>
+            {
+                var junction = draft.JunctionAt(node.id);
+                string label = junction != null ? $"{junction.id} · {junction.Label}" :
+                    draft.SignalPlanAt(node.id) != null ? $"{node.id} · 單節點路口" : $"節點 {node.id}";
+                if (draft.SignalPlanAt(node.id)?.enabled == true) return label + " · 有號誌";
+                return label + (junction?.priorityStops.Count > 0 ? " · 無號誌停讓" : "");
+            }).Prepend("選擇節點或路口").ToArray();
+            int chosen = PanelPopup("節點／路口", current, names);
             if (chosen != current)
             {
                 SelectSignalJunction(chosen == 0 ? null : nodes[chosen - 1].id);
@@ -82,21 +88,24 @@ namespace AIT.Riding.Editor
 
             var layout = CurrentSignalLayout();
             if (layout == null) return;
-            if (PanelButton("聚焦這個路口")) FocusSignalJunction();
-            PanelLabel($"{layout.node.id}　{layout.approaches.Length} 個進口", EditorStyles.boldLabel);
+            if (PanelButton("聚焦選取範圍")) FocusSignalJunction();
+            string label = layout.trafficJunction == null ? $"節點 {layout.node.id}" : $"路口 {layout.Id}";
+            PanelLabel($"{label}　{layout.approaches.Length} 個外部進口", EditorStyles.boldLabel);
+            ShowTrafficJunction(layout);
             if (layout.plan == null)
             {
-                using (new EditorGUI.DisabledScope(!layout.CanEnable || layout.approaches.Length > 4))
-                    if (PanelButton("啟用兩時相號誌"))
+                using (new EditorGUI.DisabledScope(!layout.CanEnable || layout.approaches.Length > 4 && layout.trafficJunction == null))
+                    if (PanelButton("啟用車用號誌"))
                     {
                         Edit("啟用路口號誌", () =>
                         {
-                            draft.signalPlans.Add(new DistrictSignalPlan { node = layout.node.id });
+                            draft.signalPlans.Add(new DistrictSignalPlan { node = layout.node.id, junction = layout.trafficJunction?.id });
                             new DistrictSignalLayout(draft, geometry, layout.node).SuggestGroups();
                         });
                         return;
                     }
-                if (layout.approaches.Length > 4) PanelLabel("目前的兩時相樣板支援三岔與四岔路口。", EditorStyles.wordWrappedLabel);
+                if (layout.approaches.Length > 4 && layout.trafficJunction == null)
+                    PanelLabel("五個以上進口需要先定義路口的車道動線。", EditorStyles.wordWrappedLabel);
             }
             else
             {
@@ -107,8 +116,22 @@ namespace AIT.Riding.Editor
             var issues = geometry.issues.Where(issue => Vector2.Distance(issue.point, layout.node.point) <= 22).ToArray();
             foreach (var issue in issues) PanelNotice(issue.text, MessageType.Error);
             if (layout.plan?.enabled != true)
+            {
+                foreach (var finding in layout.findings)
+                    PanelNotice(finding.text, finding.blocking ? MessageType.Error : MessageType.Warning);
+                if (layout.trafficJunction != null) PanelLabel("無號誌進口", EditorStyles.boldLabel);
                 foreach (var arm in layout.approaches)
+                {
                     PanelLabel(arm.Label, $"{arm.Lanes} 車道 · {arm.Mouth.width:F1} m");
+                    if (layout.trafficJunction == null) continue;
+                    var stops = layout.trafficJunction.priorityStops;
+                    ShowJunctionMark(arm, DistrictMarkKind.StopLine, "停讓停止線", arm.priorityStop?.stopLine, id =>
+                    {
+                        stops.RemoveAll(stop => stop.entry == arm.Id);
+                        if (!string.IsNullOrEmpty(id)) stops.Add(new DistrictPriorityStop { entry = arm.Id, stopLine = id });
+                    });
+                }
+            }
         }
 
         void ShowSignalPlan(DistrictSignalLayout layout)
@@ -132,23 +155,28 @@ namespace AIT.Riding.Editor
             signalTimingExpanded = PanelFoldout(signalTimingExpanded, "時相與週期");
             if (signalTimingExpanded)
             {
-                if (layout.approaches.Length is 3 or 4 && PanelButton("依進口方向建議 A／B 分組"))
+                if (layout.trafficJunction == null && layout.approaches.Length is 3 or 4 && PanelButton("依進口方向建議 A／B 分組"))
                     Edit("套用建議的 A／B 分組", layout.SuggestGroups);
                 Timing("A 相", layout.plan.phaseA, value => layout.plan.phaseA = value);
                 Timing("B 相", layout.plan.phaseB, value => layout.plan.phaseB = value);
+                if (layout.plan.UsesPhase(DistrictSignalGroup.C))
+                    Timing("C 相", layout.plan.phaseC, value => layout.plan.phaseC = value);
+                if (layout.plan.UsesPhase(DistrictSignalGroup.D))
+                    Timing("D 相", layout.plan.phaseD, value => layout.plan.phaseD = value);
                 float offset = PanelFloat("週期偏移 (秒)", layout.plan.offset);
                 if (offset != layout.plan.offset && float.IsFinite(offset))
                     Edit("調整路口號誌偏移", () => layout.plan.offset = offset);
             }
-            PanelLabel("燈色預覽");
-            int preview = PanelToolbar(signalPreview, SignalPreviews);
+            var previews = SignalPreviews(layout.plan);
+            int preview = PanelPopup("燈色預覽", Mathf.Clamp(signalPreview, 0, previews.Length - 1),
+                previews.Select(value => value.label).ToArray());
             if (preview != signalPreview) { signalPreview = preview; SceneView.RepaintAll(); }
 
             EditorGUILayout.Space();
             PanelLabel("進口、燈頭與標線", EditorStyles.boldLabel);
             foreach (var arm in layout.approaches)
             {
-                var group = arm.settings?.group ?? DistrictSignalGroup.Unassigned;
+                var group = ValidSignalGroup(arm.settings?.group);
                 string stop = string.IsNullOrEmpty(arm.settings?.stopLine) ? "未綁停止線" : "已選停止線";
                 if (PanelButton($"{(arm.Id == signalArm ? "● " : "")}{arm.Label} · {SignalGroups[(int)group]} · {stop}"))
                 {
@@ -165,7 +193,7 @@ namespace AIT.Riding.Editor
             {
                 PanelLabel($"{active.Label}　{active.Lanes} 車道 · {active.Mouth.width:F1} m", EditorStyles.boldLabel);
                 PanelLabel("來車方位", $"{Bearing(-active.Inward):F0}°");
-                int group = PanelPopup("分配時相", (int)(settings?.group ?? DistrictSignalGroup.Unassigned), SignalGroups);
+                int group = PanelPopup("分配時相", (int)ValidSignalGroup(settings?.group), SignalGroups);
                 if (group != (int)(settings?.group ?? DistrictSignalGroup.Unassigned))
                 {
                     Edit("調整進口時相", () => layout.Configure(active).group = (DistrictSignalGroup)group);
@@ -178,6 +206,24 @@ namespace AIT.Riding.Editor
                 ShowSignalHead(layout, active, far: false);
                 ShowSignalHead(layout, active, far: true);
             }
+        }
+
+        static DistrictSignalGroup ValidSignalGroup(DistrictSignalGroup? group) =>
+            group is >= DistrictSignalGroup.A and <= DistrictSignalGroup.D ? group.Value : DistrictSignalGroup.Unassigned;
+
+        static (string label, DistrictSignalGroup group, bool amber)[] SignalPreviews(DistrictSignalPlan plan)
+        {
+            var entries = new List<(string, DistrictSignalGroup, bool)>
+            {
+                ("A 綠", DistrictSignalGroup.A, false), ("A 黃", DistrictSignalGroup.A, true),
+                ("全紅", DistrictSignalGroup.Unassigned, false),
+                ("B 綠", DistrictSignalGroup.B, false), ("B 黃", DistrictSignalGroup.B, true)
+            };
+            if (plan?.UsesPhase(DistrictSignalGroup.C) == true)
+                entries.AddRange(new[] { ("C 綠", DistrictSignalGroup.C, false), ("C 黃", DistrictSignalGroup.C, true) });
+            if (plan?.UsesPhase(DistrictSignalGroup.D) == true)
+                entries.AddRange(new[] { ("D 綠", DistrictSignalGroup.D, false), ("D 黃", DistrictSignalGroup.D, true) });
+            return entries.ToArray();
         }
 
         void Timing(string label, DistrictSignalTiming value, Action<DistrictSignalTiming> set)
@@ -312,15 +358,22 @@ namespace AIT.Riding.Editor
             var view = SceneView.lastActiveSceneView;
             var node = draft.FindNode(selectedNode);
             if (view && node != null)
-                view.LookAt(DistrictGeometry.World(node.point), Quaternion.Euler(90, 0, 0), 26, true, true);
+            {
+                var points = draft.JunctionAt(node.id)?.nodes.Select(draft.FindNode).Where(member => member != null)
+                    .Select(member => member.point).ToArray() ?? new[] { node.point };
+                var centre = points.Aggregate(Vector2.zero, (sum, point) => sum + point) / Mathf.Max(1, points.Length);
+                view.LookAt(DistrictGeometry.World(centre), Quaternion.Euler(90, 0, 0), 26, true, true);
+            }
         }
 
         void SelectSignalJunction(string id)
         {
             ClearSelection();
-            selectedNode = id;
+            selectedNode = draft.JunctionAt(id)?.Anchor ?? id;
             signalArm = null;
             placingSignalPole = null;
+            selectedMovement = null;
+            waypointAction = 0;
             SceneView.RepaintAll();
         }
 
@@ -335,6 +388,7 @@ namespace AIT.Riding.Editor
             var layout = CurrentSignalLayout();
             if (layout != null)
             {
+                if (PlaceMovementWaypoint(layout, point)) return;
                 var selected = layout.approaches.FirstOrDefault(arm => arm.Id == signalArm);
                 if (placingSignalPole is bool far && selected?.settings != null)
                 {
@@ -354,20 +408,27 @@ namespace AIT.Riding.Editor
             }
             var node = PickNode(point);
             if (node != null && (geometry.junctions.Any(junction => junction.id == node.id) ||
-                draft.signalPlans.Any(plan => plan.node == node.id))) SelectSignalJunction(node.id);
+                draft.JunctionAt(node.id) != null || draft.SignalPlanAt(node.id) != null)) SelectSignalJunction(node.id);
         }
 
         void DrawJunction(Vector2? pointer)
         {
             var layout = CurrentSignalLayout();
             if (layout == null) return;
-            var junction = geometry.junctions.Find(item => item.id == layout.node.id);
-            if (junction != null) SelectedOutline(junction.boundary.Append(junction.boundary[0]).ToArray(), 3);
+            var previews = SignalPreviews(layout.plan);
+            var preview = previews[Mathf.Clamp(signalPreview, 0, previews.Length - 1)];
+            foreach (var junction in layout.footprints)
+                SelectedOutline(junction.boundary.Append(junction.boundary[0]).ToArray(), 3);
+            DrawJunctionMovements(layout, pointer);
             foreach (var arm in layout.approaches)
             {
                 var settings = layout.plan?.enabled == true ? arm.settings : null;
-                var group = settings?.group ?? DistrictSignalGroup.Unassigned;
-                Color groupColor = group == DistrictSignalGroup.A ? PhaseAColor : group == DistrictSignalGroup.B ? PhaseBColor : RoadEdge;
+                var group = ValidSignalGroup(settings?.group);
+                Color groupColor = group switch
+                {
+                    DistrictSignalGroup.A => PhaseAColor, DistrictSignalGroup.B => PhaseBColor,
+                    DistrictSignalGroup.C => PhaseCColor, DistrictSignalGroup.D => PhaseDColor, _ => RoadEdge
+                };
                 var arrow = SignalArrow(arm);
                 var tail = arrow - arm.Inward * 2;
                 Handles.color = groupColor;
@@ -389,9 +450,8 @@ namespace AIT.Riding.Editor
                     Handles.color = groupColor;
                     Polyline(new[] { mount.pole, mount.lamp, mount.lamp + mount.facing * .82f }, 2.5f);
                     DrawNodeRing(mount.pole, .033f, false);
-                    bool active = group == DistrictSignalGroup.A && signalPreview is 0 or 1 ||
-                        group == DistrictSignalGroup.B && signalPreview is 3 or 4;
-                    Handles.color = !active ? new Color(1, .27f, .25f) : signalPreview is 1 or 4 ? Color.yellow : Color.green;
+                    bool active = group != DistrictSignalGroup.Unassigned && group == preview.group;
+                    Handles.color = !active ? new Color(1, .27f, .25f) : preview.amber ? Color.yellow : Color.green;
                     var point = DistrictGeometry.World(mount.lamp, .10f);
                     Handles.DrawWireDisc(point, Vector3.up, HandleUtility.GetHandleSize(point) * .06f, 4);
                     if (mount.sharedPole && arm.Id == signalArm) DrawTag(mount.lamp + mount.facing, "雙頭");

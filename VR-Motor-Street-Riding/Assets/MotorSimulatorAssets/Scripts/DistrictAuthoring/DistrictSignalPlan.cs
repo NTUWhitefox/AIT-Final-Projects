@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace AIT.Riding.Authoring
 {
-    public enum DistrictSignalGroup { Unassigned, A, B }
+    public enum DistrictSignalGroup { Unassigned, A, B, C, D }
 
     [Serializable]
     public struct DistrictSignalTiming
@@ -37,11 +37,13 @@ namespace AIT.Riding.Authoring
     [Serializable]
     public sealed class DistrictSignalPlan
     {
-        public string node;
+        public string node, junction;
         public bool enabled = true;
         public DistrictSignalTiming phaseA = DistrictSignalTiming.Default, phaseB = DistrictSignalTiming.Default;
+        public DistrictSignalTiming phaseC = DistrictSignalTiming.Default, phaseD = DistrictSignalTiming.Default;
         public float offset;
         public List<DistrictSignalApproach> approaches = new();
+        public bool UsesPhase(DistrictSignalGroup group) => approaches.Any(approach => approach.group == group);
     }
 
     public sealed class DistrictSignalLayout
@@ -54,7 +56,9 @@ namespace AIT.Riding.Authoring
             public DistrictGeometry.Road road;
             public bool atStart;
             public DistrictSignalApproach settings;
+            public DistrictPriorityStop priorityStop;
             public string Id => road.street.ApproachId(atStart);
+            public string Node => atStart ? road.street.start : road.street.end;
             public string Label => road.street.id + (atStart ? " 逆向" : " 順向");
             public DistrictCurve.Section Mouth => atStart ? road.sections[0] : road.sections[^1];
             internal Vector2 Outward => atStart ? road.curve.Sections[0].forward : -road.curve.Sections[^1].forward;
@@ -62,6 +66,7 @@ namespace AIT.Riding.Authoring
             public Vector2 Right => new(Inward.y, -Inward.x);
             public float Available => road.sections[^1].distance - road.sections[0].distance;
             public int Lanes => road.street.Shared ? 1 : road.street.LaneCount / 2;
+            public string StopLineId => priorityStop?.stopLine ?? settings?.stopLine;
             public float Station(float distance) => Mouth.distance + (atStart ? distance : -distance);
             public float FromMouth(float station) => (station - Mouth.distance) * (atStart ? 1 : -1);
             public float MinimumMarkDistance(DistrictMarkKind kind) =>
@@ -110,27 +115,134 @@ namespace AIT.Riding.Authoring
         }
 
         public readonly DistrictNode node;
+        public readonly DistrictTrafficJunction trafficJunction;
         public readonly DistrictSignalPlan plan;
         public readonly Approach[] approaches;
+        public readonly DistrictGeometry.Junction[] footprints;
+        public readonly DistrictGeometry.Road[] internalRoads;
+        public readonly List<Movement> movements = new();
         public readonly List<Finding> findings = new();
         readonly DistrictGeometry geometry;
-        readonly DistrictGeometry.Junction junction;
-        public bool CanEnable => junction != null && approaches.Length >= 3;
+        public string Id => trafficJunction?.id ?? node?.id ?? plan?.node;
+        public string Label => trafficJunction == null ? node?.id : trafficJunction.Label;
+        public bool CanEnable => HasConnectedNodes() && approaches.Length >= 3;
+        public bool HasPriorityControl => plan?.enabled != true && trafficJunction?.priorityStops.Count > 0;
 
-        public DistrictSignalLayout(DistrictDraft draft, DistrictGeometry geometry, DistrictNode node)
+        public sealed class Movement
+        {
+            public DistrictJunctionMovement definition;
+            public Approach entry, exit;
+            public Vector2[] path;
+            public float MinimumRadius => DistrictJunctionPath.MinimumRadius(path);
+            public string[] conflicts = Array.Empty<string>();
+        }
+
+        public DistrictSignalLayout(DistrictDraft draft, DistrictGeometry geometry, DistrictNode node) :
+            this(draft, geometry, node, draft.JunctionAt(node?.id), draft.SignalPlanAt(node?.id)) { }
+
+        public static DistrictSignalLayout ForPlan(DistrictDraft draft, DistrictGeometry geometry, DistrictSignalPlan plan)
+        {
+            var junction = string.IsNullOrEmpty(plan.junction) ? null : draft.trafficJunctions.Find(value => value.id == plan.junction);
+            return new DistrictSignalLayout(draft, geometry, draft.FindNode(junction?.Anchor ?? plan.node), junction, plan);
+        }
+
+        public static IEnumerable<DistrictSignalLayout> ForPriorityControl(DistrictDraft draft, DistrictGeometry geometry) =>
+            draft.trafficJunctions.Where(junction => junction.priorityStops.Count > 0 &&
+                draft.SignalPlanAt(junction.Anchor)?.enabled != true)
+                .Select(junction => new DistrictSignalLayout(draft, geometry, draft.FindNode(junction.Anchor)));
+
+        DistrictSignalLayout(DistrictDraft draft, DistrictGeometry geometry, DistrictNode node, DistrictTrafficJunction junction,
+            DistrictSignalPlan plan)
         {
             this.geometry = geometry;
             this.node = node;
-            junction = geometry.junctions.Find(value => value.id == node.id);
-            plan = draft.signalPlans.Find(value => value.node == node.id);
-            approaches = geometry.roads.Where(road => road.street.start == node.id || road.street.end == node.id)
+            trafficJunction = junction;
+            this.plan = plan;
+            var members = junction?.nodes.ToHashSet() ?? (node == null ? new HashSet<string>() : new HashSet<string> { node.id });
+            footprints = geometry.junctions.Where(value => members.Contains(value.id)).ToArray();
+            internalRoads = geometry.roads.Where(road => members.Contains(road.street.start) && members.Contains(road.street.end)).ToArray();
+            approaches = geometry.roads.Where(road => members.Contains(road.street.start) != members.Contains(road.street.end))
                 .Select(road =>
                 {
-                    bool atStart = road.street.start == node.id;
+                    bool atStart = members.Contains(road.street.start);
+                    string id = road.street.ApproachId(atStart);
                     return new Approach { road = road, atStart = atStart,
-                        settings = plan?.approaches.Find(value => value.id == road.street.ApproachId(atStart)) };
+                        settings = HasPriorityControl ? null : plan?.approaches.Find(value => value.id == id),
+                        priorityStop = HasPriorityControl ? junction.priorityStops.Find(stop => stop.entry == id) : null };
                 }).OrderBy(approach => Mathf.Atan2(approach.Outward.x, approach.Outward.y)).ToArray();
+            if (junction != null)
+            {
+                if (draft.trafficJunctions.Any(other => other != junction && other.nodes.Any(members.Contains)))
+                    Add("同一個節點只能歸屬一個路口。", true);
+                if (draft.signalPlans.Any(other => other.enabled && other != plan &&
+                    (other.junction == junction.id || string.IsNullOrEmpty(other.junction) && members.Contains(other.node))))
+                    Add("此路口仍有重複啟用的號誌計畫。", true);
+                BuildMovements();
+            }
             if (plan?.enabled == true) Validate();
+            if (HasPriorityControl) ValidatePriorityStops();
+        }
+
+        bool HasConnectedNodes()
+        {
+            if (trafficJunction == null) return footprints.Length == 1;
+            var nodes = trafficJunction.nodes;
+            if (nodes.Count == 0 || footprints.Length != nodes.Count) return false;
+            var reached = new HashSet<string> { nodes[0] };
+            for (int i = 1; i < nodes.Count; i++)
+                foreach (var road in internalRoads)
+                {
+                    if (reached.Contains(road.street.start)) reached.Add(road.street.end);
+                    if (reached.Contains(road.street.end)) reached.Add(road.street.start);
+                }
+            return reached.Count == nodes.Count;
+        }
+
+        void ValidatePriorityStops()
+        {
+            if (!CanEnable) Add("停讓路口需要至少三個進口及相連的節點。", true);
+            foreach (var stop in trafficJunction.priorityStops)
+            {
+                var arm = approaches.FirstOrDefault(value => value.Id == stop.entry);
+                if (arm == null || arm.priorityStop != stop ||
+                    !arm.Candidates(DistrictMarkKind.StopLine).Any(mark => mark.id == stop.stopLine))
+                    Add((arm?.Label ?? "停讓進口") + "的停止線綁定無效。", true);
+            }
+        }
+
+        void BuildMovements()
+        {
+            var pavement = DistrictJunctionPath.Pavement(approaches.Select(arm => arm.road).Concat(internalRoads), footprints);
+            var ids = new HashSet<string>();
+            var connections = new HashSet<(string, int, string, int)>();
+            foreach (var definition in trafficJunction.movements)
+            {
+                var entry = approaches.FirstOrDefault(arm => arm.Id == definition.entry);
+                var exit = approaches.FirstOrDefault(arm => arm.Id == definition.exit);
+                if (string.IsNullOrEmpty(definition.id) || !ids.Add(definition.id) || entry == null || exit == null || entry == exit)
+                {
+                    Add("動線有失效或重複的識別碼、入口或出口，請重新選擇。", true);
+                    continue;
+                }
+                string label = $"{entry.road.street.id} → {exit.road.street.id}";
+                if (!connections.Add((definition.entry, definition.entryLane, definition.exit, definition.exitLane)) ||
+                    definition.entryLane < 1 || definition.entryLane > entry.Lanes || definition.exitLane < 1 || definition.exitLane > exit.Lanes ||
+                    !float.IsFinite(definition.width) || definition.width is < .55f or > 4 ||
+                    definition.waypoints.Any(point => !float.IsFinite(point.x) || !float.IsFinite(point.y)))
+                {
+                    Add(label + " 的車道、淨寬或轉折點無效。", true);
+                    continue;
+                }
+                var path = DistrictJunctionPath.Sample(definition, entry, exit);
+                movements.Add(new Movement { definition = definition, entry = entry, exit = exit, path = path });
+                if (!DistrictJunctionPath.Fits(path, definition.width, pavement, out var outside))
+                    Add($"{label} 的動線超出路面（{outside.x:F1}, {outside.y:F1}）。", true);
+            }
+            foreach (var movement in movements)
+                movement.conflicts = movements.Where(other => other != movement &&
+                    ((other.exit == movement.exit && other.definition.exitLane == movement.definition.exitLane) ||
+                    DistrictJunctionPath.Conflicts(movement.path, movement.definition.width, other.path, other.definition.width)))
+                    .Select(other => other.definition.id).ToArray();
         }
 
         public DistrictSignalApproach Configure(Approach approach)
@@ -144,6 +256,7 @@ namespace AIT.Riding.Authoring
 
         public void SuggestGroups()
         {
+            if (trafficJunction != null) return;
             if (approaches.Length is < 3 or > 4) return;
             int singleApproach = approaches.Length == 3 ? BranchIndex() : -1;
             for (int i = 0; i < approaches.Length; i++)
@@ -187,7 +300,8 @@ namespace AIT.Riding.Authoring
                 }
                 else
                 {
-                    float depth = junction?.boundary.Max(point => Vector2.Dot(point - mouth.point, inward)) ?? mouth.width;
+                    float depth = footprints.Length > 0 ? footprints.SelectMany(value => value.boundary)
+                        .Max(point => Vector2.Dot(point - mouth.point, inward)) : mouth.width;
                     baseline = mouth.point + inward * (depth + .85f) + right * (mouth.width * .35f);
                 }
             }
@@ -206,27 +320,29 @@ namespace AIT.Riding.Authoring
 
         void Validate()
         {
-            if (!CanEnable) Add("至少需要三個進口及可生成的路口。", true);
-            if (approaches.Length > 4) Add("目前支援三岔／四岔的兩時相。", true);
+            if (!CanEnable || !string.IsNullOrEmpty(plan.junction) && trafficJunction == null)
+                Add("需要有效的路口範圍、相連節點及至少三個外部進口。", true);
+            if (approaches.Length > 4 && trafficJunction == null)
+                Add("五個以上進口需要先定義路口的車道動線。", true);
             if (plan.approaches.Any(settings => !approaches.Any(approach => approach.Id == settings.id)))
                 Add("有已拆除的進口設定，請移除失效設定。", true);
             if (!approaches.Any(approach => approach.settings?.group == DistrictSignalGroup.A) ||
                 !approaches.Any(approach => approach.settings?.group == DistrictSignalGroup.B))
                 Add("A、B 需要各有進口。", true);
 
-            int branch = approaches.Length == 3 ? BranchIndex() : -1;
+            int branch = trafficJunction == null && approaches.Length == 3 ? BranchIndex() : -1;
             for (int i = 0; i < approaches.Length; i++)
             {
                 var approach = approaches[i];
                 var settings = approach.settings;
                 string label = approach.Label;
-                if (settings == null || settings.group == DistrictSignalGroup.Unassigned)
+                if (settings == null || settings.group is < DistrictSignalGroup.A or > DistrictSignalGroup.D)
                 { Add(label + "尚未分配時相。", true); continue; }
                 for (int j = i + 1; j < approaches.Length; j++)
                 {
                     var other = approaches[j];
                     if (settings.group != other.settings?.group) continue;
-                    if (approaches.Length == 4 && j - i != 2)
+                    if (trafficJunction == null && approaches.Length == 4 && j - i != 2)
                         Add($"{label}與 {other.Label} 是四岔的相鄰進口，請分到不同時相。", true);
                     if (branch == i || branch == j)
                         Add($"{label}與 {other.Label} 同相，和建議配對不同。請確認兩向同時進場時的轉向動線。");
@@ -246,8 +362,10 @@ namespace AIT.Riding.Authoring
                 var stop = CheckMark(approach, settings.stopLine, DistrictMarkKind.StopLine, "停止線");
                 var box = CheckMark(approach, settings.queueBox, DistrictMarkKind.ScooterBox, "停等區");
                 var crossing = CheckMark(approach, settings.crosswalk, DistrictMarkKind.Crosswalk, "斑馬線");
+                if (trafficJunction != null && !movements.Any(movement => movement.entry == approach))
+                    Add(label + "尚未設定由此進場的動線。", true);
                 if (stop == null)
-                { Add(label + "尚未綁定停止線，車流沒有可用的停車位置。"); continue; }
+                { Add(label + "尚未綁定停止線，車流沒有可用的停車位置。", trafficJunction != null); continue; }
                 var placement = DistrictPaintGeometry.Locate(approach.road, stop);
                 var section = approach.road.curve.AtDistance(stop.station);
                 float laneWidth = approach.road.street.LaneWidth(section.width);
@@ -256,12 +374,13 @@ namespace AIT.Riding.Authoring
                 var lineStart = placement.At(-placement.width * .5f, 0);
                 if (Enumerable.Range(0, approach.Lanes).Any(lane =>
                 {
-                    float lateral = approach.road.street.Shared ? 0 : direction * laneWidth * (lane + .5f);
+                    float lateral = approach.road.street.Shared ? (trafficJunction == null ? 0 : direction * section.width * .22f) :
+                        direction * laneWidth * (lane + .5f);
                     float x = Vector2.Dot(section.At(lateral) - section.point, section.Right);
                     float a = Vector2.Dot(lineStart - section.point, section.Right);
                     float b = Vector2.Dot(lineEnd - section.point, section.Right);
                     return x < Mathf.Min(a, b) || x > Mathf.Max(a, b);
-                })) Add(label + "的停止線沒有橫跨所有進口車道中心。");
+                })) Add(label + "的停止線沒有橫跨所有進口車道中心。", trafficJunction != null);
                 if (crossing != null && approach.FromMouth(stop.station) <= approach.FromMouth(crossing.station) + crossing.length * .5f)
                     Add(label + "的停止線應在斑馬線的來車側。");
                 if (box != null && box.stopLine != stop.id && approach.FromMouth(box.station) < approach.FromMouth(stop.station))
@@ -286,7 +405,7 @@ namespace AIT.Riding.Authoring
             return mark;
         }
 
-        void Add(string text, bool blocking = false) => findings.Add(new Finding(node.id + " · " + text, blocking));
+        void Add(string text, bool blocking = false) => findings.Add(new Finding(Id + " · " + text, blocking));
 
         bool OnRoad(Vector2 point)
         {

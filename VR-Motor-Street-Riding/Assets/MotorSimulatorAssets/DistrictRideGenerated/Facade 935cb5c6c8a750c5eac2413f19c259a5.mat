@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Facade 935cb5c6c8a750c5eac2413f19c259a5
+  m_Shader: {fileID: 4800000, guid: 6807ad01dfd842a2a3dfd7b5bc356916, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords:
+  - _FACADE_FINISH
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: a004a0e76bb95c818e2683dc49550cc3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FinishMap:
+        m_Texture: {fileID: 2800000, guid: 5f5e96fbc1c84e699218689257ee6f02, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Cull: 2
+    - _FinishScale: 1.22
+    - _Repaint: 1
+    - _Smoothness: 0.22
+    m_Colors:
+    - _BaseColor: {r: 0.81960785, g: 0.84313726, b: 0.80784315, a: 1}
+    - _FrontPlane: {r: 0, g: 0, b: 0, a: 0}
+    - _ShopTrim: {r: 0, g: 0, b: 0, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

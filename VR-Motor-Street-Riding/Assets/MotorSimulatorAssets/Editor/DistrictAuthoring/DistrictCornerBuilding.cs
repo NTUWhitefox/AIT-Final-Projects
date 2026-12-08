@@ -9,6 +9,7 @@ namespace AIT.Riding.Editor
     {
         internal const string Key = "district-corner-building";
         internal const float GroundFloor = 3.45f, Floor = 3f, Parapet = .52f;
+        const string SurfacePath = "Assets/MotorSimulatorAssets/Materials/BuildingFinishes/";
         internal static readonly string[] MaterialNames = { "Corner wall", "Corner plinth", "Corner trim", "Corner glass", "Corner frame", "Corner roof" };
         static readonly Color[] Tints =
         {
@@ -162,11 +163,26 @@ namespace AIT.Riding.Editor
             }
         }
 
-        internal static Material MakeMaterial(int index)
+        internal static Color WallColour(DistrictCornerAppearance appearance) =>
+            appearance.wallColour.a == 0 ? Tints[0] : (Color)appearance.wallColour;
+
+        static Material MakeMaterial(int index, DistrictCornerAppearance appearance)
         {
             var material = new Material(Shader.Find("Universal Render Pipeline/Lit"))
                 { name = MaterialNames[index], color = Tints[index] };
             material.SetFloat("_Smoothness", index == 3 ? .36f : .09f);
+            if (index != 0) return material;
+            material.color = WallColour(appearance);
+            if (appearance.wallFinish == DistrictWallFinish.Painted && appearance.wallColour.a == 0) return material;
+            var colour = appearance.wallColour;
+            material.name = $"Corner wall {appearance.wallFinish} {colour.r:X2}{colour.g:X2}{colour.b:X2}{colour.a:X2}";
+            if (appearance.wallFinish != DistrictWallFinish.Painted)
+            {
+                bool tiled = appearance.wallFinish == DistrictWallFinish.Tile;
+                material.mainTexture = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    SurfacePath + (tiled ? "SmallWallTile.png" : "ExposedAggregate.png"));
+                material.SetFloat("_Smoothness", tiled ? .22f : .04f);
+            }
             return material;
         }
 
@@ -178,37 +194,67 @@ namespace AIT.Riding.Editor
             previewMaterials = null;
         }
 
-        internal GameObject Create(Transform parent, string name, HideFlags flags)
+        internal static void DestroyWallPreview(GameObject visual)
+        {
+            var wall = visual.GetComponent<MeshRenderer>().sharedMaterial;
+            if (wall && wall.name.StartsWith("Corner wall ") && !UnityEditor.EditorUtility.IsPersistent(wall))
+                Object.DestroyImmediate(wall);
+        }
+
+        internal GameObject Create(Transform parent, string name, HideFlags flags, DistrictCornerAppearance appearance,
+            System.Func<Material, Material> saveMaterial)
         {
             var obj = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer)) { hideFlags = flags };
             obj.transform.SetParent(parent, false);
             var mesh = new Mesh { name = "Corner building", hideFlags = flags };
-            FillMesh(mesh);
+            FillMesh(mesh, appearance);
             obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+            if (saveMaterial != null)
+            {
+                obj.GetComponent<MeshRenderer>().sharedMaterials = Enumerable.Range(0, MaterialNames.Length)
+                    .Select(i => saveMaterial(MakeMaterial(i, appearance))).ToArray();
+                return obj;
+            }
             previewMaterials ??= Enumerable.Range(0, MaterialNames.Length).Select(i =>
             {
-                var mat = MakeMaterial(i);
+                var mat = MakeMaterial(i, default);
                 mat.hideFlags = HideFlags.HideAndDontSave;
                 return mat;
             }).ToArray();
-            obj.GetComponent<MeshRenderer>().sharedMaterials = previewMaterials;
+            var materials = previewMaterials;
+            if (appearance.wallColour.a != 0 || appearance.wallFinish != DistrictWallFinish.Painted)
+            {
+                materials = (Material[])previewMaterials.Clone();
+                materials[0] = MakeMaterial(0, appearance);
+                materials[0].hideFlags = HideFlags.HideAndDontSave;
+            }
+            obj.GetComponent<MeshRenderer>().sharedMaterials = materials;
             return obj;
         }
 
-        internal void FillMesh(Mesh mesh)
+        internal void FillMesh(Mesh mesh, DistrictCornerAppearance appearance = default)
         {
             const int wall = 0, plinth = 1, trim = 2, glass = 3, frame = 4, roof = 5;
             var vertices = new List<Vector3>();
             var normals = new List<Vector3>();
+            var uv = new List<Vector2>();
             var faces = MaterialNames.Select(_ => new List<int>()).ToArray();
+            float station = 0;
             for (int i = 0; i < footprint.Length; i++)
             {
                 var a = footprint[i]; var b = footprint[(i + 1) % footprint.Length];
                 bool curved = i > 0 && i < round.Length;
-                Panel(a, b, 0, bounds.max.y, wall, curved: curved);
+                Panel(a, b, 0, bounds.max.y, wall, curved: curved, station: station);
+                station += Vector2.Distance(a, b);
                 Panel(a, b, .015f, .44f, plinth, .018f, curved);
                 Panel(a, b, roofHeight - .11f, roofHeight + .07f, trim, .032f, curved);
                 Panel(a, b, bounds.max.y - .10f, bounds.max.y, trim, .025f, curved);
+                if ((appearance.details & DistrictCornerDetails.FloorBands) != 0)
+                    for (int level = 0; level < size.floors - 1; level++)
+                    {
+                        float y = GroundFloor + level * Floor;
+                        Panel(a, b, y - .08f, y + .04f, trim, .06f, curved);
+                    }
             }
             // The rear point is on the inside of every frontage edge, including the arc.
             // Triangulating from that point fills the roof even when the rear is concave.
@@ -219,6 +265,7 @@ namespace AIT.Riding.Editor
                 vertices.Add(World(footprint[i], bounds.max.y));
                 vertices.Add(World(footprint[i + 1], bounds.max.y));
                 normals.AddRange(new[] { Vector3.up, Vector3.up, Vector3.up });
+                uv.AddRange(new[] { rearEnd, footprint[i], footprint[i + 1] });
                 faces[roof].AddRange(new[] { baseIndex, baseIndex + 1, baseIndex + 2 });
             }
 
@@ -234,6 +281,9 @@ namespace AIT.Riding.Editor
                     {
                         Panel(round[i - 1], round[i], low, high, frame, .025f, curved: true);
                         Panel(round[i - 1], round[i], low + .095f, high - .095f, glass, .044f, curved: true);
+                        if (appearance.windows != DistrictWindowStyle.Original)
+                            Panel(round[i - 1], round[i], Mathf.Lerp(low, high, .43f),
+                                Mathf.Lerp(low, high, .43f) + .042f, frame, .060f, curved: true);
                     }
                 }
             }
@@ -241,6 +291,7 @@ namespace AIT.Riding.Editor
             mesh.Clear();
             mesh.SetVertices(vertices);
             mesh.SetNormals(normals);
+            mesh.SetUVs(0, uv);
             mesh.subMeshCount = faces.Length;
             for (int i = 0; i < faces.Length; i++) mesh.SetTriangles(faces[i], i, false);
             mesh.RecalculateBounds();
@@ -253,7 +304,10 @@ namespace AIT.Riding.Editor
                 {
                     var (low, high) = WindowHeight(level);
                     float bay = (span - .36f) / bays;
-                    float width = Mathf.Min(level == 0 ? 2.55f : 1.66f, bay * (level == 0 ? .88f : .78f));
+                    bool sliding = appearance.windows == DistrictWindowStyle.Sliding && level > 0;
+                    bool grille = appearance.windows == DistrictWindowStyle.Grille && level > 0;
+                    float width = Mathf.Min(level == 0 ? 2.55f : sliding ? 2.05f : grille ? 1.43f : 1.66f,
+                        bay * (level == 0 || sliding ? .88f : .78f));
                     for (int i = 0; i < bays; i++)
                     {
                         float middle = .18f + (i + .5f) * bay;
@@ -265,18 +319,68 @@ namespace AIT.Riding.Editor
                         Panel((left + right) * .5f - reveal * .27f, (left + right) * .5f + reveal * .27f,
                             low + .09f, high - .09f, frame, .068f);
                         Panel(left - reveal * .45f, right + reveal * .45f, low - .07f, low + .015f, trim, .078f);
+                        if (sliding)
+                            Panel(left, right, low + .17f, low + .215f, frame, .070f);
+                        if (grille)
+                        {
+                            for (int bar = 1; bar <= 3; bar++)
+                            {
+                                var centre = Vector2.Lerp(left, right, bar * .25f);
+                                Panel(centre - reveal * .18f, centre + reveal * .18f, low + .07f, high - .07f, frame, .16f);
+                            }
+                            Panel(left, right, low + .60f, low + .64f, frame, .16f);
+                            Box(left, right, low - .085f, low + .005f, .027f, .21f, trim);
+                        }
+                        if (level == 0 && (appearance.details & DistrictCornerDetails.Awnings) != 0)
+                            Box(left - reveal * .7f, right + reveal * .7f, 2.91f, 3.05f, .03f, .62f, frame);
+                        if (level > 0 && (i + level) % 2 == 0 &&
+                            (appearance.details & DistrictCornerDetails.AirConditioners) != 0)
+                        {
+                            var end = right - reveal;
+                            var start = end - reveal.normalized * .68f;
+                            Box(start, end, low - .48f, low - .12f, .025f, .26f, trim);
+                            for (int slat = 0; slat < 4; slat++)
+                            {
+                                float vent = low - .422f + slat * .065f;
+                                Panel(start + reveal * .6f, end - reveal * .6f, vent, vent + .022f, frame, .263f);
+                            }
+                        }
                     }
                 }
             }
 
-            static (float low, float high) WindowHeight(int level)
+            (float low, float high) WindowHeight(int level)
             {
                 if (level == 0) return (.53f, 2.83f);
                 float y = GroundFloor + (level - 1) * Floor;
+                if (appearance.windows == DistrictWindowStyle.Sliding) return (y + .92f, y + 2.17f);
+                if (appearance.windows == DistrictWindowStyle.Grille) return (y + .62f, y + 2.37f);
                 return (y + .66f, y + 2.28f);
             }
 
-            void Panel(Vector2 a, Vector2 b, float low, float high, int material, float projection = 0, bool curved = false)
+            void Box(Vector2 a, Vector2 b, float low, float high, float near, float far, int material)
+            {
+                var normal = Outside(b - a);
+                var ai = a + normal * near; var bi = b + normal * near;
+                var ao = a + normal * far; var bo = b + normal * far;
+                Panel(ao, bo, low, high, material);
+                Panel(ai, ao, low, high, material);
+                Panel(bo, bi, low, high, material);
+                Cap(ai, ao, bo, bi, high, Vector3.up, material);
+                Cap(ai, bi, bo, ao, low, Vector3.down, material);
+            }
+
+            void Cap(Vector2 a, Vector2 b, Vector2 c, Vector2 d, float height, Vector3 normal, int material)
+            {
+                int start = vertices.Count;
+                vertices.AddRange(new[] { World(a, height), World(b, height), World(c, height), World(d, height) });
+                normals.AddRange(new[] { normal, normal, normal, normal });
+                uv.AddRange(new[] { a, b, c, d });
+                faces[material].AddRange(new[] { start, start + 1, start + 2, start, start + 2, start + 3 });
+            }
+
+            void Panel(Vector2 a, Vector2 b, float low, float high, int material, float projection = 0,
+                bool curved = false, float station = 0)
             {
                 var normalA = curved ? (a - roundCentre).normalized : Outside(b - a);
                 var normalB = curved ? (b - roundCentre).normalized : normalA;
@@ -286,6 +390,8 @@ namespace AIT.Riding.Editor
                 vertices.Add(World(b + normalB * projection, high));
                 vertices.Add(World(b + normalB * projection, low));
                 normals.AddRange(new[] { World(normalA, 0), World(normalA, 0), World(normalB, 0), World(normalB, 0) });
+                float end = station + Vector2.Distance(a, b);
+                uv.AddRange(new[] { new Vector2(station, low), new Vector2(station, high), new Vector2(end, high), new Vector2(end, low) });
                 faces[material].AddRange(new[] { start, start + 2, start + 1, start, start + 3, start + 2 });
             }
         }

@@ -28,15 +28,13 @@ public static class DistrictRideBake
             var layout = DistrictGeometry.Build(draft);
             if (layout.issues.Count != 0) throw new InvalidOperationException(string.Join("\n", layout.issues.Select(issue => issue.text)));
             if (layout.roads.Count == 0) throw new InvalidOperationException("請先畫一段道路。");
-            var signalLayouts = draft.signalPlans.Where(plan => plan.enabled).Select(plan =>
-            {
-                var node = draft.FindNode(plan.node);
-                if (node == null) throw new InvalidOperationException(plan.node + " 的號誌找不到路口。");
-                return new DistrictSignalLayout(draft, layout, node);
-            }).ToArray();
-            var conflicts = signalLayouts.SelectMany(value => value.findings).Where(finding => finding.blocking).ToArray();
+            var signalLayouts = draft.signalPlans.Where(plan => plan.enabled)
+                .Select(plan => DistrictSignalLayout.ForPlan(draft, layout, plan)).ToArray();
+            var unsignalizedLayouts = DistrictSignalLayout.ForPriorityControl(draft, layout).ToArray();
+            var conflicts = signalLayouts.Concat(unsignalizedLayouts).SelectMany(value => value.findings)
+                .Where(finding => finding.blocking).ToArray();
             if (conflicts.Length != 0) throw new InvalidOperationException(string.Join("\n", conflicts.Select(finding => finding.text)));
-            BuildScene(scene, layout, signalLayouts, draft.buildings);
+            BuildScene(scene, layout, signalLayouts, unsignalizedLayouts, draft.buildings);
             File.WriteAllText(Report, $"PASS\n{layout.roads.Count} streets, {layout.junctions.Count} junctions.");
         }
         catch (Exception error)
@@ -47,7 +45,7 @@ public static class DistrictRideBake
     }
 
     static void BuildScene(Scene authoring, DistrictGeometry layout, DistrictSignalLayout[] signalLayouts,
-        IReadOnlyList<DistrictBuilding> buildings)
+        DistrictSignalLayout[] unsignalizedLayouts, IReadOnlyList<DistrictBuilding> buildings)
     {
         Directory.CreateDirectory(Output);
         AssetDatabase.Refresh();
@@ -67,19 +65,20 @@ public static class DistrictRideBake
         network.roadBarrierEndpoints = boundary.ToArray();
         network = Save(network, "RoadNetwork.asset");
         var roadChoice = Environment.GetEnvironmentVariable("AIT_DISTRICT_START_ROAD");
-        var selected = layout.roads.FirstOrDefault(road => road.street.id == roadChoice) ?? layout.roads[0];
-        float usable = selected.curve.Length - selected.startTrim - selected.endTrim;
-        var spawn = selected.curve.AtDistance(selected.startTrim + Mathf.Min(7, usable / 3));
-        float laneOffset = selected.street.Shared ? spawn.width * .19f : selected.street.LaneWidth(spawn.width) * (selected.street.LaneCount / 2 - .5f);
-        var spawnPoint = World(spawn.At(laneOffset));
+        var approachChoice = Environment.GetEnvironmentVariable("AIT_DISTRICT_START_APPROACH");
+        var approach = signalLayouts.Concat(unsignalizedLayouts).SelectMany(value => value.approaches)
+            .FirstOrDefault(value => value.Id == approachChoice);
+        var (selected, origin, direction) = StartPose(layout, roadChoice, approach);
+        var spawnPoint = World(origin);
         if (!network.IsDrivable(spawnPoint, .35f)) throw new InvalidOperationException("選取街段的起點缺少可騎空間。");
         var course = roadRoot.AddComponent<RideTestCourse>();
         course.streetSegmentEndpoints = measures;
         course.stages = new[] { new RideTestStage
         {
             name = "街區編輯試騎", freeRoam = true, spawnPosition = spawnPoint,
-            spawnYaw = Quaternion.LookRotation(World(spawn.forward)).eulerAngles.y,
-            centreline = selected.sections.Select(section => World(section.point)).ToArray()
+            spawnYaw = Quaternion.LookRotation(World(direction)).eulerAngles.y,
+            centreline = (approach?.atStart == true ? selected.sections.Reverse() : selected.sections)
+                .Select(section => World(section.point)).ToArray()
         } };
         var template = EditorSceneManager.OpenScene(RideScenes.KoboTrafficPath, OpenSceneMode.Additive);
         var original = template.GetRootGameObjects().Select(root => root.GetComponent<RideTestSession>()).Single(ride => ride);
@@ -93,7 +92,17 @@ public static class DistrictRideBake
         session.districtMap = null;
         session.vehicleRoot.SetPositionAndRotation(spawnPoint, Quaternion.Euler(0, course.stages[0].spawnYaw, 0));
         BuildSignals(roadRoot.transform, session, signalLayouts);
+        foreach (var junction in unsignalizedLayouts)
+        {
+            var data = new GameObject(junction.Id + " · Stop control").AddComponent<DistrictUnsignalizedJunction>();
+            data.transform.SetParent(roadRoot.transform, false);
+            data.junctionId = junction.Id;
+            data.approaches = junction.approaches.Select(BakeApproachData).ToArray();
+            data.movements = junction.movements.Select(BakeMovement).ToArray();
+        }
+        var navigation = DistrictTrafficBake.Build(roadRoot.transform, template, session, layout, signalLayouts, unsignalizedLayouts, network);
         BuildBuildings(roadRoot.transform, buildings);
+        DistrictNavigationBake.Build(roadRoot, session, layout, buildings, navigation, Output);
         EditorSceneManager.CloseScene(template, true);
         EditorSceneManager.CloseScene(authoring, true);
         SceneManager.SetActiveScene(scene);
@@ -113,30 +122,90 @@ public static class DistrictRideBake
         void Boundary(Vector2 a, Vector2 b) { boundary.Add(World(a)); boundary.Add(World(b)); }
     }
 
+    internal static (DistrictGeometry.Road road, Vector2 point, Vector2 forward) StartPose(DistrictGeometry layout,
+        string roadChoice, DistrictSignalLayout.Approach approach)
+    {
+        var road = approach?.road ?? layout.roads.FirstOrDefault(item => item.street.id == roadChoice) ?? layout.roads[0];
+        DistrictCurve.Section section;
+        int direction = approach?.atStart == true ? -1 : 1;
+        if (approach == null)
+        {
+            float usable = road.curve.Length - road.startTrim - road.endTrim;
+            section = road.curve.AtDistance(road.startTrim + Mathf.Min(7, usable / 3));
+        }
+        else
+        {
+            var stop = approach.Find(approach.StopLineId, DistrictMarkKind.StopLine);
+            float distance = stop == null ? 0 : approach.FromMouth(stop.station);
+            section = road.curve.AtDistance(approach.Station(Mathf.Min(distance + 6, approach.Available * .92f)));
+        }
+        float lateral = road.street.Shared ? section.width * .19f : road.street.LaneWidth(section.width) * (road.street.LaneCount / 2 - .5f);
+        return (road, section.At(direction * lateral), direction * section.forward);
+    }
+
     static void BuildBuildings(Transform parent, IReadOnlyList<DistrictBuilding> buildings)
     {
         if (buildings.Count == 0) return;
         var root = new GameObject("Buildings");
         root.transform.SetParent(parent, false);
-        Material[] cornerMaterials = null;
+        var materials = new Dictionary<string, Material>();
         foreach (var building in buildings)
         {
             var model = DistrictBuildingModel.Find(building.model);
             if (model?.Available != true)
                 throw new InvalidOperationException($"{building.id} 找不到建築素材「{model?.label ?? building.model}」。");
-            var visual = model.CreateVisual(root.transform, building.id + " · " + model.label, building: building);
+            var visual = model.CreateVisual(root.transform, building.id + " · " + model.label, building: building,
+                saveMaterial: SaveMaterial);
             DistrictBuildingModel.SetPose(visual.transform, building);
-            if (model.IsCorner)
+            var filters = visual.GetComponentsInChildren<MeshFilter>()
+                .Where(filter => filter.sharedMesh && !AssetDatabase.Contains(filter.sharedMesh)).ToArray();
+            for (int i = 0; i < filters.Length; i++)
             {
-                string name = "Corner " + building.id;
-                var filter = visual.GetComponent<MeshFilter>();
+                var filter = filters[i];
+                string name = model.IsCorner ? "Corner " + building.id :
+                    filter.name == DistrictFacadeDetails.ObjectName ? "Facade " + building.id :
+                    model.IsPencil ? $"Pencil {building.id} {i + 1}" : $"Depth {building.id} {i + 1}";
                 filter.sharedMesh.name = name;
                 filter.sharedMesh = Save(filter.sharedMesh, name + ".asset");
-                cornerMaterials ??= DistrictCornerBuilding.MaterialNames.Select((material, index) =>
-                    Save(DistrictCornerBuilding.MakeMaterial(index), material + ".mat")).ToArray();
-                visual.GetComponent<MeshRenderer>().sharedMaterials = cornerMaterials;
             }
         }
+
+        Material SaveMaterial(Material material)
+        {
+            string name = material.name;
+            if (materials.TryGetValue(name, out var saved))
+            {
+                Object.DestroyImmediate(material);
+                return saved;
+            }
+            return materials[name] = Save(material, name + ".mat");
+        }
+    }
+
+    static DistrictSignalController.Movement BakeMovement(DistrictSignalLayout.Movement movement) => new()
+    {
+        id = movement.definition.id, entry = movement.entry.Id, exit = movement.exit.Id,
+        entryLane = movement.definition.entryLane, exitLane = movement.definition.exitLane, width = movement.definition.width,
+        path = movement.path.Select(World).ToArray(), conflicts = movement.conflicts
+    };
+
+    static DistrictSignalController.Approach BakeApproachData(DistrictSignalLayout.Approach approach)
+    {
+        var stop = approach.Find(approach.StopLineId, DistrictMarkKind.StopLine);
+        var data = new DistrictSignalController.Approach
+        {
+            id = approach.Id, street = approach.road.street.id, forward = !approach.atStart, lanes = approach.Lanes,
+            group = approach.settings?.group ?? DistrictSignalGroup.Unassigned, stopId = stop?.id,
+            queueId = approach.settings?.queueBox, crosswalkId = approach.settings?.crosswalk,
+            lamps = Array.Empty<Renderer>()
+        };
+        if (stop != null)
+        {
+            var p = DistrictPaintGeometry.Locate(approach.road, stop);
+            data.stopStart = World(p.At(-p.width / 2, 0));
+            data.stopEnd = World(p.At(p.width / 2, 0));
+        }
+        return data;
     }
 
     static void BuildSignals(Transform parent, RideTestSession session, DistrictSignalLayout[] layouts)
@@ -154,31 +223,23 @@ public static class DistrictRideBake
 
         foreach (var layout in layouts)
         {
-            var controller = new GameObject(layout.node.id + " · Traffic signals").AddComponent<DistrictSignalController>();
+            var controller = new GameObject(layout.Id + " · Traffic signals").AddComponent<DistrictSignalController>();
             controller.transform.SetParent(parent, false);
-            controller.junctionId = layout.node.id;
+            controller.junctionId = layout.Id;
             controller.session = session;
             controller.phaseA = layout.plan.phaseA;
             controller.phaseB = layout.plan.phaseB;
+            controller.phaseC = layout.plan.phaseC;
+            controller.phaseD = layout.plan.phaseD;
             controller.offset = layout.plan.offset;
             controller.approaches = layout.approaches.Select(BakeApproach).ToArray();
+            controller.movements = layout.movements.Select(BakeMovement).ToArray();
             controller.ResetCycle();
 
             DistrictSignalController.Approach BakeApproach(DistrictSignalLayout.Approach approach)
             {
                 var settings = approach.settings;
-                var stop = approach.Find(settings.stopLine, DistrictMarkKind.StopLine);
-                var data = new DistrictSignalController.Approach
-                {
-                    id = approach.Id, street = approach.road.street.id, forward = !approach.atStart, lanes = approach.Lanes,
-                    group = settings.group, stopId = stop?.id, queueId = settings.queueBox, crosswalkId = settings.crosswalk
-                };
-                if (stop != null)
-                {
-                    var p = DistrictPaintGeometry.Locate(approach.road, stop);
-                    data.stopStart = World(p.At(-p.width / 2, 0));
-                    data.stopEnd = World(p.At(p.width / 2, 0));
-                }
+                var data = BakeApproachData(approach);
                 var heads = new List<Renderer>();
                 var arm = new GameObject(approach.Label);
                 arm.transform.SetParent(controller.transform, false);

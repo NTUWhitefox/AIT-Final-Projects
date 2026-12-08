@@ -11,6 +11,7 @@ namespace AIT.Riding.Authoring
         public readonly List<Vector3> vertices = new List<Vector3>();
         public readonly List<int> triangles = new List<int>();
         public readonly List<Vector2> uv = new List<Vector2>();
+        internal bool smoothLighting;
         public void Polygon(List<Vector3> polygon, float uvScale)
         {
             if (polygon.Count < 3) return;
@@ -52,7 +53,34 @@ namespace AIT.Riding.Authoring
         public Mesh Mesh(string name)
         {
             var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
-            mesh.SetVertices(vertices); mesh.SetTriangles(triangles, 0); mesh.SetUVs(0, uv); mesh.RecalculateNormals(); mesh.RecalculateBounds(); return mesh;
+            mesh.SetVertices(vertices); mesh.SetTriangles(triangles, 0); mesh.SetUVs(0, uv);
+            if (smoothLighting) mesh.SetNormals(NormalsByPosition());
+            else mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        List<Vector3> NormalsByPosition()
+        {
+            // Strip triangles have independent vertex indices but should light as one sloped surface.
+            var shared = new Dictionary<Vector3, Vector3>();
+            for (int i = 0; i < triangles.Count; i += 3)
+            {
+                var a = vertices[triangles[i]];
+                var b = vertices[triangles[i + 1]];
+                var c = vertices[triangles[i + 2]];
+                var normal = Vector3.Cross(b - a, c - a);
+                Add(a, normal);
+                Add(b, normal);
+                Add(c, normal);
+            }
+            return vertices.Select(point => shared.TryGetValue(point, out var normal) ? normal.normalized : Vector3.up).ToList();
+
+            void Add(Vector3 point, Vector3 normal)
+            {
+                shared.TryGetValue(point, out var sum);
+                shared[point] = sum + normal;
+            }
         }
     }
 }

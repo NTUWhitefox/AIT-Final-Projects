@@ -1,0 +1,41 @@
+fileFormatVersion: 2
+guid: 83e9d012a63547cda215216faf8665de
+ModelImporter:
+  serializedVersion: 24300
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: palette32
+    second: {fileID: 2100000, guid: 2cd3ed55ce9d8244bafa12f158f68010, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Kobo_Emissive
+    second: {fileID: 2100000, guid: 923131df6d67e6d4db84354becff697a, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Kobo_Glass
+    second: {fileID: 2100000, guid: 392f2999d1b459146b7a1edf240da7b8, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: palette32_WindowGlow
+    second: {fileID: 2100000, guid: c840ddb41adbac54cbc8bc346b82234a, type: 2}
+  materials:
+    materialImportMode: 1
+    materialName: 1
+    materialSearch: 1
+    materialLocation: 1
+  meshes:
+    globalScale: 1
+    useFileUnits: 1
+    addColliders: 0
+    fileIdsGeneration: 2
+    weldVertices: 1
+    preserveHierarchy: 1
+  tangentSpace:
+    normalImportMode: 0
+    tangentImportMode: 3
+  importAnimation: 0

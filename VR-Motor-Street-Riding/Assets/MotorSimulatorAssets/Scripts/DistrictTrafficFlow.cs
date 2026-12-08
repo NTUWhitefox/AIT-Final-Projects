@@ -24,14 +24,15 @@ namespace AIT.Riding
         internal float FreeDistance(CityTrafficVehicle vehicle)
         {
             CollectObstacles(vehicle, null);
-            float horizon = Mathf.Max(7, vehicle.Speed * vehicle.Speed / (2 * vehicle.braking) + 4);
+            float horizon = Mathf.Max(7, vehicle.Speed * vehicle.Speed / (2 * vehicle.braking) +
+                vehicle.Speed * vehicle.followingTime + 4);
             return ClearDistance(vehicle, vehicle.Progress, horizon);
         }
 
         internal bool ExitClear(CityTrafficVehicle vehicle, float junctionExit, float rearClear)
         {
             // Called immediately after the same vehicle's approach sweep.
-            float distance = rearClear - junctionExit + .45f;
+            float distance = Mathf.Max(0, rearClear - junctionExit) + .45f;
             return ClearDistance(vehicle, junctionExit, distance) >= distance - .001f;
         }
 

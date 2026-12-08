@@ -14,6 +14,12 @@ namespace AIT.Riding.Authoring
         public string id;
         public Vector2 point;
         public DistrictEndStyle endStyle;
+        public bool positionLocked;
+
+        public void MoveTo(Vector2 next)
+        {
+            if (!positionLocked) point = next;
+        }
     }
 
     [Serializable]
@@ -37,6 +43,8 @@ namespace AIT.Riding.Authoring
         public List<DistrictLineMark> lineMarks = new();
         [SerializeField] internal List<int> explicitLineTracks = new();
         public List<DistrictSurfaceMark> surfaceMarks = new();
+        public DistrictRoadsideStyle leftRoadside, rightRoadside;
+        public List<DistrictRoadsideSpan> roadside = new();
         public float dashOffset;
         public int LaneCount => laneCount > 0 ? laneCount : type == 2 ? 1 : 2;
         public bool Shared => LaneCount == 1;
@@ -93,13 +101,82 @@ namespace AIT.Riding.Authoring
         }
     }
 
+    public enum DistrictVehicleLivery { Plain, TwoTone, SideStripe }
+
+    public enum DistrictWallFinish { Painted, Aggregate, Tile }
+    public enum DistrictWindowStyle { Original, Sliding, Grille }
+    public enum DistrictFacadeWindows { Original, Hoods, Grilles }
+    public enum DistrictShopSign { Original, Fascia, Blade }
+
+    [Serializable]
+    public struct DistrictFacadeAppearance
+    {
+        public DistrictWallFinish finish;
+        public bool repaintWall;
+        public Color32 shopTrim;
+        public DistrictFacadeWindows windows;
+        public DistrictShopSign sign;
+    }
+
+    [Flags]
+    public enum DistrictCornerDetails { None = 0, Awnings = 1, AirConditioners = 2, FloorBands = 4 }
+
+    [Serializable]
+    public struct DistrictCornerAppearance
+    {
+        public Color32 wallColour;
+        public DistrictWallFinish wallFinish;
+        public DistrictWindowStyle windows;
+        public DistrictCornerDetails details;
+    }
+
+    public enum DistrictPencilWindows { Original, Stairwell, Pairs, Staggered }
+    public enum DistrictPencilSigns { Original, Fascia, Blade, Stacked, None, Random }
+
+    [Flags]
+    public enum DistrictPencilWallDetails { None = 0, Moss = 1, Posters = 2, Graffiti = 4 }
+
+    [Serializable]
+    public struct DistrictPencilWall
+    {
+        public DistrictPencilWindows windows;
+        public DistrictPencilWallDetails details;
+    }
+
+    [Serializable]
+    public struct DistrictPencilAppearance
+    {
+        public DistrictPencilWall left, right;
+        public Color32 awning;
+        public DistrictPencilSigns signs;
+    }
+
+    [Serializable]
+    public struct DistrictVehicleAppearance
+    {
+        public bool customColour;
+        public Color32 colour, accent;
+        public DistrictVehicleLivery livery;
+
+        public static DistrictVehicleAppearance Default => new()
+        {
+            colour = new(188, 193, 187, 255), accent = new(222, 210, 187, 255)
+        };
+    }
+
     [Serializable]
     public sealed class DistrictBuilding
     {
         public string id, model;
         public Vector2 point;
         public float yaw;
+        public float depthAdjustment;
+        public Color32 wallTint;
+        public DistrictFacadeAppearance facadeAppearance;
         public DistrictCornerBuildingSize corner = DistrictCornerBuildingSize.Default;
+        public DistrictCornerAppearance cornerAppearance;
+        public DistrictPencilAppearance pencilAppearance;
+        public DistrictVehicleAppearance vehicle = DistrictVehicleAppearance.Default;
     }
 
     public sealed class DistrictDraft : MonoBehaviour
@@ -109,10 +186,65 @@ namespace AIT.Riding.Authoring
         public List<DistrictCorner> corners = new();
         public List<DistrictSignalPlan> signalPlans = new();
         public List<DistrictBuilding> buildings = new();
+        public List<DistrictTrafficJunction> trafficJunctions = new();
 
         public DistrictNode FindNode(string id) => nodes.Find(node => node.id == id);
         public DistrictStreet FindStreet(string id) => streets.Find(street => street.id == id);
         public DistrictBuilding FindBuilding(string id) => buildings.Find(building => building.id == id);
+        public DistrictTrafficJunction JunctionAt(string node) => trafficJunctions.Find(junction => junction.nodes.Contains(node));
+        public DistrictSignalPlan SignalPlanAt(string node)
+        {
+            var junction = JunctionAt(node);
+            return junction == null ? signalPlans.Find(plan => string.IsNullOrEmpty(plan.junction) && plan.node == node) :
+                signalPlans.Find(plan => plan.junction == junction.id);
+        }
+
+        public DistrictTrafficJunction AddTrafficJunction(string first, string second = null)
+        {
+            if (FindNode(first) == null || JunctionAt(first) != null) return null;
+            if (second != null && (first == second || FindNode(second) == null || JunctionAt(second) != null ||
+                !streets.Any(road => Connects(road, first, second)))) return null;
+            var junction = new DistrictTrafficJunction { id = second == null ? first :
+                NextId(trafficJunctions.Select(value => value.id), "J") };
+            junction.nodes.Add(first);
+            if (second != null) junction.nodes.Add(second);
+            trafficJunctions.Add(junction);
+
+            var plans = signalPlans.Where(plan => string.IsNullOrEmpty(plan.junction) && junction.nodes.Contains(plan.node))
+                .OrderBy(plan => plan.node == first ? 0 : 1).ToArray();
+            if (plans.Length == 0) return junction;
+            var merged = plans[0];
+            merged.node = first;
+            merged.junction = junction.id;
+            var external = ExternalApproachIds(junction).ToHashSet();
+            merged.approaches = plans.SelectMany(plan => plan.approaches).Where(arm => external.Contains(arm.id)).ToList();
+            foreach (var approach in merged.approaches)
+                if (!string.IsNullOrEmpty(approach.farOnNearOf) && !external.Contains(approach.farOnNearOf))
+                {
+                    approach.farOnNearOf = null;
+                    approach.far.enabled = false;
+                }
+            foreach (var plan in plans.Skip(1)) signalPlans.Remove(plan);
+            return junction;
+        }
+
+        IEnumerable<string> ExternalApproachIds(DistrictTrafficJunction junction)
+        {
+            foreach (var road in streets)
+            {
+                bool start = junction.nodes.Contains(road.start), end = junction.nodes.Contains(road.end);
+                if (start != end) yield return road.ApproachId(start);
+            }
+        }
+
+        static bool Connects(DistrictStreet road, string first, string second) =>
+            (road.start == first && road.end == second) || (road.start == second && road.end == first);
+
+        public void RemoveTrafficJunction(DistrictTrafficJunction junction)
+        {
+            trafficJunctions.Remove(junction);
+            signalPlans.RemoveAll(plan => plan.junction == junction.id);
+        }
         public DistrictCorner FindCorner(string node, string first, string second) =>
             corners.Find(corner => corner.node == node && corner.first == first && corner.second == second);
 
@@ -123,11 +255,13 @@ namespace AIT.Riding.Authoring
             return node;
         }
 
+        public string NextBuildingId() => NextId(buildings.Select(item => item.id), "B");
+
         public DistrictBuilding AddBuilding(string model, Vector2 point, float yaw)
         {
             var building = new DistrictBuilding
             {
-                id = NextId(buildings.Select(item => item.id), "B"), model = model, point = point, yaw = yaw
+                id = NextBuildingId(), model = model, point = point, yaw = yaw
             };
             buildings.Add(building);
             return building;
@@ -160,6 +294,7 @@ namespace AIT.Riding.Authoring
 
         public void JoinLooseEnd(DistrictNode loose, DistrictNode target, DistrictStreet road)
         {
+            if (loose.positionLocked || JunctionAt(loose.id) != null) return;
             if (road.start == loose.id)
             {
                 road.start = target.id;
@@ -206,7 +341,9 @@ namespace AIT.Riding.Authoring
             right.endWidth = previousWidth;
             StoreShape(street, leftKnots);
             StoreShape(right, rightKnots);
-            DistrictMarkings.Split(street, right, curve.Nearest(node.point).distance);
+            float splitStation = curve.Nearest(node.point).distance;
+            DistrictMarkings.Split(street, right, splitStation);
+            DistrictRoadside.Split(street, right, splitStation);
             RemapCorners(previousEnd, street.id, right.id);
             return node;
         }
@@ -244,7 +381,7 @@ namespace AIT.Riding.Authoring
             {
                 if (!streets.Any(other => other.start == end || other.end == end))
                 {
-                    nodes.RemoveAll(node => node.id == end);
+                    if (JunctionAt(end) == null) nodes.RemoveAll(node => node.id == end);
                     signalPlans.RemoveAll(plan => plan.node == end);
                 }
                 else
@@ -261,6 +398,7 @@ namespace AIT.Riding.Authoring
             var leftCurve = new DistrictCurve(first, FindNode(first.start).point, FindNode(nodeId).point);
             var rightCurve = new DistrictCurve(second, FindNode(nodeId).point, FindNode(second.end).point);
             DistrictMarkings.Join(first, second, leftCurve.Length, rightCurve.Length);
+            DistrictRoadside.Join(first, second, leftCurve.Length, rightCurve.Length);
             first.end = second.end;
             first.endApproach = second.ApproachId(false);
             first.endWidth = second.endWidth;
@@ -289,7 +427,7 @@ namespace AIT.Riding.Authoring
             first = attached.FirstOrDefault(road => road.end == nodeId);
             second = attached.FirstOrDefault(road => road.start == nodeId);
             shape = null;
-            if (signalPlans.Any(plan => plan.node == nodeId && plan.enabled) ||
+            if (JunctionAt(nodeId) != null || signalPlans.Any(plan => plan.node == nodeId && plan.enabled) ||
                 attached.Length != 2 || first == null || second == null || first.start == second.end ||
                 first.endOffset != Vector2.zero || second.startOffset != Vector2.zero ||
                 first.LaneCount != second.LaneCount || first.MinimumLaneWidth != second.MinimumLaneWidth ||
@@ -303,7 +441,7 @@ namespace AIT.Riding.Authoring
             var junction = FindNode(nodeId);
             var from = FindNode(first.start);
             var to = FindNode(second.end);
-            if (junction == null || from == null || to == null) return false;
+            if (junction == null || junction.positionLocked || from == null || to == null) return false;
             var left = new DistrictCurve(first, from.point, junction.point);
             var right = new DistrictCurve(second, junction.point, to.point);
             if (Vector2.Dot(left.Sections[^1].forward, right.Sections[0].forward) < .99996f) return false;

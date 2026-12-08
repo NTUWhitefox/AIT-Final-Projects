@@ -1,4 +1,5 @@
 using System;
+using AIT.Riding.Authoring;
 using UnityEngine;
 
 namespace AIT.Riding
@@ -6,6 +7,8 @@ namespace AIT.Riding
     [Serializable] public sealed class CityTrafficTurn
     {
         public CityJunction junction;
+        public DistrictSignalController signal;
+        public string signalApproach, signalMovement;
         public float start, end, stop, approachYaw;
         public float clear;
         public bool phaseA;
@@ -13,6 +16,8 @@ namespace AIT.Riding
         public int approachLane; // 0 undivided, 1 inner, 2 outer
         public int movementId;
         public int[] conflictingMovements;
+        public float cornerSpeed;
+        public float streetSpeed;
     }
 
     public sealed class CityTrafficVehicle : MonoBehaviour
@@ -27,6 +32,12 @@ namespace AIT.Riding
         public CityTrafficTurn[] turns;
         public float initialProgress, cruiseKph = 20, acceleration = 1.5f, braking = 3;
         public float wheelbase = 2.95f, rearAxleZ = -1.45f, wheelRadius = .32f;
+        public float yellowCommitSeconds;
+        [Range(0, 1)] public float indicatorUse = 1;
+        public float indicatorLead = 2.1f;
+        public bool hideDarkIndicators;
+        public float followingTime;
+        public int driverSeed;
         public float Speed { get; private set; }
         public float Progress { get; private set; }
         public float ReservedApproachYaw { get; private set; }
@@ -34,9 +45,14 @@ namespace AIT.Riding
         public float Length => distances == null ? 0 : distances[distances.Length - 1];
         float[] distances, wheelRoll, wheelX;
         Quaternion[] wheelRest;
-        MeshRenderer[] lamps;
+        (MeshRenderer renderer, int side)[] lamps;
+        bool previousBrake;
+        int previousIndicator;
+        bool lampsSet;
         CityTrafficVehicle[] fleet;
         CityJunction reserved;
+        DistrictSignalController reservedSignal;
+        CityTrafficTurn reservedTurn;
         float releaseAt;
         MaterialPropertyBlock lampProperties;
 
@@ -52,7 +68,18 @@ namespace AIT.Riding
             wheelRest = new Quaternion[wheels.Length]; wheelRoll = new float[wheels.Length]; wheelX = new float[wheels.Length];
             for (int i = 0; i < wheels.Length; i++)
             { wheelRest[i] = wheels[i].localRotation; wheelX[i] = transform.InverseTransformPoint(wheels[i].position).x; }
-            lamps = GetComponentsInChildren<MeshRenderer>();
+            var renderers = GetComponentsInChildren<MeshRenderer>();
+            var lights = new System.Collections.Generic.List<(MeshRenderer, int)>();
+            foreach (var renderer in renderers)
+            {
+                if (renderer.name.Contains("BrakeLight")) lights.Add((renderer, 0));
+                else if (renderer.name.Contains("TurnSignal"))
+                {
+                    if (renderer.name.Contains("Left")) lights.Add((renderer, -1));
+                    else if (renderer.name.Contains("Right")) lights.Add((renderer, 1));
+                }
+            }
+            lamps = lights.ToArray();
             fleet = FindObjectsByType<CityTrafficVehicle>(FindObjectsSortMode.None);
             lampProperties = new MaterialPropertyBlock(); ResetRoute();
         }
@@ -63,11 +90,18 @@ namespace AIT.Riding
             if (steeringAssembly) steeringAssembly.localRotation = Quaternion.identity;
             if (leaningVisual) leaningVisual.localRotation = Quaternion.identity;
             if (distances != null) SetPose(Progress);
+            if (hideDarkIndicators && lamps != null)
+                foreach (var (renderer, side) in lamps)
+                    if (side != 0) renderer.enabled = false;
+            lampsSet = false;
         }
         void ReleaseReservation()
         {
             if (reserved) reserved.Release(this);
+            if (reservedSignal) reservedSignal.Leave(this);
             reserved = null;
+            reservedSignal = null;
+            reservedTurn = null;
         }
         public void Sample(float progress, out Vector3 rearAxle, out float yaw, out float curvature)
         {
@@ -86,20 +120,24 @@ namespace AIT.Riding
             var rotation = Quaternion.Euler(0, yaw, 0);
             transform.SetPositionAndRotation(rear - rotation * Vector3.forward * rearAxleZ, rotation);
         }
-        CityTrafficTurn NextTurn(out float lap)
+        CityTrafficTurn NextTurn(out float lap, out int index)
         {
             float currentLap = Mathf.Floor(Progress / Length) * Length;
-            foreach (var turn in turns)
+            for (index = 0; index < turns.Length; index++)
+            {
+                var turn = turns[index];
                 if (currentLap + (districtFlow ? turn.clear : turn.end + 2) >= Progress) { lap = currentLap; return turn; }
+            }
+            index = 0;
             lap = currentLap + Length; return turns[0];
         }
         void FixedUpdate()
         {
             if (distances == null || (session && !session.Running)) return;
-            if (reserved && Progress > releaseAt) ReleaseReservation();
-            var turn = NextTurn(out float lap);
+            if ((reserved || reservedSignal) && Progress > releaseAt) ReleaseReservation();
+            var turn = NextTurn(out float lap, out int index);
             float usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
-            Drive(turn, lap, usable);
+            Drive(turn, lap, index, usable);
         }
         float PreviewTravelLimit(CityTrafficTurn turn, float lap)
         {
@@ -118,6 +156,7 @@ namespace AIT.Riding
         {
             float usable = districtFlow.FreeDistance(this);
             float stop = lap + turn.stop;
+            if (turn.signal) return SignalTravelLimit(turn, lap, stop, usable);
             if (!turn.junction || Progress > lap + turn.clear) return usable;
             float distanceToStop = stop - Progress;
             float brakingDistance = Speed * Speed / (2 * braking) + Speed * Time.fixedDeltaTime;
@@ -135,16 +174,55 @@ namespace AIT.Riding
             if (reserved == turn.junction && !committed) ReleaseReservation();
             return Mathf.Min(usable, Mathf.Max(0, distanceToStop));
         }
-        void Drive(CityTrafficTurn turn, float lap, float usable)
+
+        float SignalTravelLimit(CityTrafficTurn turn, float lap, float stop, float usable)
+        {
+            float ahead = stop - Progress;
+            bool holds = reservedSignal == turn.signal && reservedTurn == turn;
+            if (holds && ahead < -.035f) return usable;
+            var colour = turn.signal.ReadSignal(turn.signalApproach);
+            float amberLeft = colour == PreviewSignalColour.Amber ? turn.signal.AmberRemaining(turn.signalApproach) : 0;
+            bool continueOnYellow = ContinuesOnYellow(ahead, Speed, amberLeft, yellowCommitSeconds);
+            bool mayEnter = colour == PreviewSignalColour.Green || continueOnYellow;
+            // Ask near the line, so a queued actor does not hold the intersection while still approaching it.
+            if (mayEnter && ahead > Mathf.Max(1.1f, Speed * .55f)) return usable;
+            float room = Mathf.Max(0, ahead);
+            if (mayEnter && usable > room + .12f && districtFlow.ExitClear(this, lap + turn.end, lap + turn.clear) &&
+                (string.IsNullOrEmpty(turn.signalMovement)
+                    ? turn.signal.TryEnter(turn.signalApproach, this, continueOnYellow)
+                    : turn.signal.TryEnterMovement(turn.signalMovement, this, continueOnYellow)))
+            {
+                reservedSignal = turn.signal;
+                reservedTurn = turn;
+                releaseAt = lap + turn.clear;
+                return usable;
+            }
+            if (holds) ReleaseReservation();
+            return Mathf.Min(usable, room);
+        }
+
+        public static bool ContinuesOnYellow(float distance, float speed, float remaining, float willingness)
+        {
+            if (speed < 2.4f || remaining <= .25f || willingness <= 0) return false;
+            float arrival = Mathf.Max(0, distance) / speed;
+            return arrival <= willingness && arrival + .25f < remaining;
+        }
+
+        void Drive(CityTrafficTurn turn, float lap, int turnIndex, float usable)
         {
             float target = cruiseKph / 3.6f;
+            if (turn.streetSpeed > 0) target = Mathf.Min(target, turn.streetSpeed);
+            if (turn.cornerSpeed > 0 && Progress < lap + turn.end)
+                target = Mathf.Min(target, Mathf.Sqrt(turn.cornerSpeed * turn.cornerSpeed + 2 * braking * Mathf.Max(0, lap + turn.start - Progress)));
             // Brake before the bend, using a 1.8 m/s² preview lateral envelope.
             for (float d = 0; d <= 22; d += 1)
             {
                 Sample(Progress + d, out _, out _, out float c);
                 if (Mathf.Abs(c) > .001f) target = Mathf.Min(target, Mathf.Sqrt(1.8f / Mathf.Abs(c) + 2 * braking * d));
             }
-            target = Mathf.Min(target, Mathf.Sqrt(2 * braking * Mathf.Max(0, usable - .05f)));
+            float brakingRoom = Mathf.Max(0, usable - .05f);
+            float reaction = braking * followingTime;
+            target = Mathf.Min(target, Mathf.Sqrt(reaction * reaction + 2 * braking * brakingRoom) - reaction);
             float previousSpeed = Speed;
             Speed = Mathf.MoveTowards(Speed, target, (target < Speed ? braking : acceleration) * Time.fixedDeltaTime);
             float step = Mathf.Min(Speed * Time.fixedDeltaTime, usable);
@@ -169,8 +247,21 @@ namespace AIT.Riding
                 wheelRoll[i] = Mathf.Repeat(wheelRoll[i] + step * radiusRatio / wheelRadius * Mathf.Rad2Deg, 360);
                 wheels[i].localRotation = wheelRest[i] * Quaternion.Euler(0, angle, 0) * Quaternion.Euler(wheelRoll[i], 0, 0);
             }
-            int indicator = lap + turn.start - Progress < 22 && Progress < lap + turn.end + 1 ? turn.direction : 0;
+            float lead = driverSeed == 0 ? 22 : Mathf.Clamp(Speed * indicatorLead, 5, 21);
+            int indicator = lap + turn.start - Progress < lead && Progress < lap + turn.end + 1 &&
+                UsesIndicator(indicatorUse, driverSeed, turnIndex, Mathf.RoundToInt(lap / Length)) ? turn.direction : 0;
             Lamps(Speed < previousSpeed - .001f || Speed < .05f, indicator);
+        }
+
+        public static bool UsesIndicator(float likelihood, int seed, int turn, int lap)
+        {
+            if (likelihood >= 1) return true;
+            if (likelihood <= 0) return false;
+            uint value = unchecked((uint)(seed * 73856093 ^ turn * 19349663 ^ lap * 83492791));
+            value ^= value >> 16;
+            value *= 0x7feb352d;
+            value ^= value >> 15;
+            return (value & 0xffff) < likelihood * 65536;
         }
         float ObstacleDistance()
         {
@@ -197,17 +288,21 @@ namespace AIT.Riding
         }
         void Lamps(bool brakingNow, int indicator)
         {
-            bool blink = Mathf.Repeat(Time.time, .8f) < .4f;
-            foreach (var r in lamps)
+            bool blink = Mathf.Repeat(Time.time + driverSeed * .173f, .8f) < .4f;
+            int litSide = blink ? indicator : 0;
+            if (lampsSet && previousBrake == brakingNow && previousIndicator == litSide) return;
+            foreach (var (renderer, side) in lamps)
             {
-                bool brake = r.name.Contains("BrakeLight");
-                bool left = r.name.Contains("TurnSignal") && r.name.Contains("Left");
-                bool right = r.name.Contains("TurnSignal") && r.name.Contains("Right");
-                if (!brake && !left && !right) continue;
-                bool on = brake ? brakingNow : blink && (left && indicator < 0 || right && indicator > 0);
-                lampProperties.Clear(); lampProperties.SetColor("_EmissionColor", on ? (brake ? brakeEmission : Color.white) * 3 : Color.black);
-                r.SetPropertyBlock(lampProperties);
+                bool brake = side == 0;
+                bool on = brake ? brakingNow : side == litSide;
+                if (!brake && hideDarkIndicators) renderer.enabled = on;
+                Color lit = brake ? brakeEmission : driverSeed == 0 ? Color.white : new Color(1f, .43f, .045f);
+                lampProperties.Clear(); lampProperties.SetColor("_EmissionColor", on ? lit * 3 : Color.black);
+                renderer.SetPropertyBlock(lampProperties);
             }
+            lampsSet = true;
+            previousBrake = brakingNow;
+            previousIndicator = litSide;
         }
     }
 }

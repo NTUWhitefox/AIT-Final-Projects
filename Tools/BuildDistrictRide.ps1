@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Unity,
     [string]$Road = "-",
+    [string]$Approach = $env:AIT_DISTRICT_START_APPROACH,
     [switch]$Verify
 )
 
@@ -33,6 +34,8 @@ try {
     $editor = Join-Path $clone "Assets/Editor"
     New-Item -ItemType Directory -Path $editor -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictRideBake.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictTrafficBake.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictNavigationBake.cs") -Destination $editor -Force
     $method = "DistrictRideBake.Build"
     if ($Verify) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictAuthoringCheck.cs") -Destination $editor -Force
@@ -40,6 +43,7 @@ try {
     }
     if (Test-Path -LiteralPath $cloneResult) { Remove-Item -LiteralPath $cloneResult }
     $env:AIT_DISTRICT_START_ROAD = $Road
+    $env:AIT_DISTRICT_START_APPROACH = $Approach
     $arguments = "-batchmode -nographics -quit -projectPath `"$clone`" -executeMethod $method -logFile `"$log`""
     $worker = Start-Process -FilePath $Unity -ArgumentList $arguments -WindowStyle Hidden -PassThru
     # Unity's helper processes can outlive the editor. Only the build process needs to exit.

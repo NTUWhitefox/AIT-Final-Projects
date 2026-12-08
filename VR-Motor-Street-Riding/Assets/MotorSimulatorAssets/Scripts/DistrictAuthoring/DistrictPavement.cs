@@ -35,7 +35,6 @@ namespace AIT.Riding.Authoring
         {
             var layers = new List<Layer>();
             var asphalt = new RoadSurfaceMesh();
-            var gutter = new RoadSurfaceMesh();
             var white = new RoadSurfaceMesh();
             var yellow = new RoadSurfaceMesh();
             var red = new RoadSurfaceMesh();
@@ -53,7 +52,6 @@ namespace AIT.Riding.Authoring
                     {
                         var edgeA = a.At(a.width / 2 * side); var edgeB = b.At(b.width / 2 * side);
                         addBoundary?.Invoke(edgeA, edgeB);
-                        Strip(gutter, edgeA, edgeB, b.At((b.width / 2 + .45f) * side), a.At((a.width / 2 + .45f) * side), .010f);
                     }
                 }
                 DistrictPaintGeometry.PaintRoad(road, paint);
@@ -62,7 +60,7 @@ namespace AIT.Riding.Authoring
             var roadById = layout.roads.ToDictionary(road => road.street.id);
             foreach (var corner in layout.corners)
             {
-                DressEdge(corner.edge);
+                EmitBoundary(corner.edge);
                 DistrictPaintGeometry.PaintEdge(corner.edge, paint,
                     DistrictPaintGeometry.EdgeStyle(roadById[corner.first], corner.node, left: true),
                     DistrictPaintGeometry.EdgeStyle(roadById[corner.second], corner.node, left: false), false);
@@ -70,13 +68,13 @@ namespace AIT.Riding.Authoring
             foreach (var end in layout.ends)
             {
                 if (end.Rounded) AddAsphalt(end.edge);
-                DressEdge(end.edge, flatEnd: !end.Rounded);
+                EmitBoundary(end.edge);
                 DistrictPaintGeometry.PaintEdge(end.edge, paint,
                     DistrictPaintGeometry.EdgeStyle(roadById[end.street.id], end.node, left: true),
                     DistrictPaintGeometry.EdgeStyle(roadById[end.street.id], end.node, left: false), !end.Rounded);
             }
             AddLayer("Asphalt", asphalt, new Color(.20f, .23f, .25f));
-            AddLayer("Drainage", gutter, new Color(.53f, .54f, .51f));
+            DistrictRoadsideGeometry.AddLayers(layout, layers);
             AddLayer("Lane edge", white, new Color(.92f, .91f, .84f));
             AddLayer("Centre line", yellow, new Color(.89f, .71f, .18f));
             AddLayer("Alley red line", red, new Color(.76f, .24f, .22f));
@@ -90,19 +88,10 @@ namespace AIT.Riding.Authoring
 
             return layers;
 
-            void DressEdge(Vector2[] edge, bool flatEnd = false)
+            void EmitBoundary(Vector2[] edge)
             {
                 for (int i = 1; i < edge.Length; i++)
-                {
-                    var a = edge[i - 1];
-                    var b = edge[i];
-                    addBoundary?.Invoke(a, b);
-                    var gutterA = Outward(edge, i - 1, .45f);
-                    var gutterB = Outward(edge, i, .45f);
-                    var along = flatEnd ? (b - a).normalized : Vector2.zero;
-                    Strip(gutter, a - along * .45f, b + along * .45f, b + gutterB + along * .45f,
-                        a + gutterA - along * .45f, .010f);
-                }
+                    addBoundary?.Invoke(edge[i - 1], edge[i]);
             }
 
             void AddAsphalt(params Vector2[] polygon)
@@ -117,26 +106,21 @@ namespace AIT.Riding.Authoring
             }
         }
 
-        static Vector2 Outward(Vector2[] points, int i, float width)
-        {
-            var before = (points[i] - points[Mathf.Max(0, i - 1)]).normalized;
-            var after = (points[Mathf.Min(points.Length - 1, i + 1)] - points[i]).normalized;
-            var direction = (before + after).normalized;
-            return new Vector2(direction.y, -direction.x) * width;
-        }
-
         static Vector3 World(Vector2 point, float height = 0) => DistrictGeometry.World(point, height);
         internal static void Strip(RoadSurfaceMesh surface, Vector2 a, Vector2 b, Vector2 c, Vector2 d, float height)
+            => Strip(surface, a, b, c, d, height, height);
+
+        internal static void Strip(RoadSurfaceMesh surface, Vector2 a, Vector2 b, Vector2 c, Vector2 d, float firstHeight, float lastHeight)
         {
             // A narrow decorative strip can fold where an irregular edge turns sharply.
             // Keep the two faces local rather than treating the quad as a road polygon.
-            Triangle(a, b, c);
-            Triangle(a, c, d);
+            Triangle(a, b, c, lastHeight, lastHeight);
+            Triangle(a, c, d, lastHeight, firstHeight);
 
-            void Triangle(Vector2 p, Vector2 q, Vector2 r)
+            void Triangle(Vector2 p, Vector2 q, Vector2 r, float qHeight, float rHeight)
             {
                 if (Mathf.Abs((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)) < .000001f) return;
-                surface.Polygon(new List<Vector3> { World(p, height), World(q, height), World(r, height) }, .5f);
+                surface.Polygon(new List<Vector3> { World(p, firstHeight), World(q, qHeight), World(r, rHeight) }, .5f);
             }
         }
 

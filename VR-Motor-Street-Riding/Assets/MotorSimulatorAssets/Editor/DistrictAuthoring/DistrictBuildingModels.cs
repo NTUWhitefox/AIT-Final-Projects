@@ -11,6 +11,10 @@ namespace AIT.Riding.Editor
         const string LocalAssets = "Assets/MotorSimulatorAssets/BuildingComparisonLocal/";
         const string Kobo = LocalAssets + "Prefabs/Kobo/";
         const string Apartments = LocalAssets + "NavigationDistrict/";
+        const string Site = "Assets/MotorSimulatorAssets/Models/ConstructionSite/";
+        const string Vehicles = "Assets/MotorSimulatorAssets/Models/ParkedVehicles/";
+        const string Plants = "Assets/MotorSimulatorAssets/Models/DistrictPlants/";
+        internal enum Category { Building, Construction, Vehicle, Plant }
         static DistrictBuildingModel[] catalog;
         static readonly Bounds MissingBounds = new(Vector3.up * .75f, new Vector3(1.5f, 1.5f, 1.5f));
 
@@ -26,31 +30,66 @@ namespace AIT.Riding.Editor
             new DistrictBuildingModel("tb_wooden_apartment_2f_01", "兩層外梯公寓"),
             new DistrictBuildingModel("tb_danchi_4f_01", "四層長排公寓"),
             new DistrictBuildingModel("tb_mansion_5f_01", "五層公寓"),
-            new DistrictBuildingModel("tb_pencil_building_6f_01", "六層窄面樓"),
+            new DistrictBuildingModel(DistrictPencilBuilding.Key, "六層窄面樓"),
             new DistrictBuildingModel("tb_mansion_10f_01", "十層住宅大樓"),
-            new DistrictBuildingModel("tb_tower_mansion_24f_01", "高層住宅塔樓"),
-            new DistrictBuildingModel("tb_warehouse_workshop_01", "小型廠房")
+            new DistrictBuildingModel("tb_tower_mansion_24f_01", "十五層住宅塔樓", Apartments, ".fbx", assetName: "TowerApartment15"),
+            new DistrictBuildingModel("tb_warehouse_workshop_01", "小型廠房"),
+            new DistrictBuildingModel("FenceMeshSkirt", "綠框半網圍籬", Site),
+            new DistrictBuildingModel("FenceWhiteMesh", "白色高鐵絲網", Site),
+            new DistrictBuildingModel("FenceSolid", "綠色實心圍板", Site),
+            new DistrictBuildingModel("ExcavatedSoil", "工地土堆", Site),
+            new DistrictBuildingModel("StackedDrainPipes", "堆放水管", Site),
+            new DistrictBuildingModel("ParkedSedan", "三廂轎車", Vehicles),
+            new DistrictBuildingModel("ParkedHatchback", "都會掀背車", Vehicles),
+            new DistrictBuildingModel("ParkedSUV", "小型休旅車", Vehicles),
+            new DistrictBuildingModel("ParkedBoxTruck", "廂型小貨車", Vehicles),
+            new DistrictBuildingModel("ParkedMinibus", "社區小巴", Vehicles),
+            new DistrictBuildingModel("ParkedBicycle", "城市腳踏車", Vehicles, supportsLivery: false),
+            new DistrictBuildingModel("ParkedScooter", "通勤速克達", Vehicles, supportsLivery: false),
+            new DistrictBuildingModel("ParkedVan", "短軸商用廂車", Vehicles),
+            new DistrictBuildingModel("ParkedPickup", "平板小貨車", Vehicles),
+            new DistrictBuildingModel("TreeRain", "榕樹 · 開展樹冠", Plants),
+            new DistrictBuildingModel("TreeColumn", "窄冠行道樹", Plants),
+            new DistrictBuildingModel("TreeAutumn", "街角小喬木", Plants),
+            new DistrictBuildingModel("PlanterBroad", "陶盆闊葉植栽", Plants),
+            new DistrictBuildingModel("PlanterFlowers", "圓盆花灌木", Plants),
+            new DistrictBuildingModel("PlanterTrough", "長形水泥花槽", Plants),
+            new DistrictBuildingModel("PocketPlanting", "低矮街角花圃", Plants)
         };
 
         internal readonly string key, label;
+        internal readonly Category category;
+        internal readonly bool supportsLivery;
         internal readonly GameObject prefab;
         internal readonly Bounds bounds;
         readonly MeshRenderer[] renderers;
         readonly Vector3 origin;
         internal Texture2D Thumbnail { get; private set; }
         internal bool IsCorner => key == DistrictCornerBuilding.Key;
+        internal bool IsPencil => key == DistrictPencilBuilding.Key;
+        internal bool HasShopFront => key is "JoinedApartment" or "JoinedApartmentThree" or
+            "tb_shop_house_3f_01" or "tb_shop_house_3f_01_c" or "tb_kanban_shop_2f_01";
+        internal bool HasFacadeWindows => key is "JoinedApartment" or "JoinedApartmentThree" or "tb_shop_house_3f_01" or
+            "tb_shop_house_3f_01_c" or "tb_danchi_4f_01" or "tb_mansion_5f_01";
+        internal bool SupportsDepth => key is "JoinedApartment" or "JoinedApartmentThree" or
+            "tb_shop_house_3f_01" or "tb_shop_house_3f_01_c";
+        internal const float MinDepthAdjustment = -2f, MaxDepthAdjustment = 2.5f;
         internal bool Available => IsCorner || (prefab && renderers.Length > 0);
 
-        DistrictBuildingModel(string key, string label, string folder = Kobo, string extension = ".prefab")
+        DistrictBuildingModel(string key, string label, string folder = Kobo, string extension = ".prefab",
+            bool supportsLivery = true, string assetName = null)
         {
             this.key = key;
             this.label = label;
+            category = folder == Vehicles ? Category.Vehicle : folder == Site ? Category.Construction :
+                folder == Plants ? Category.Plant : Category.Building;
+            this.supportsLivery = category == Category.Vehicle && supportsLivery;
             if (IsCorner)
             {
                 bounds = new DistrictCornerBuilding(DistrictCornerBuildingSize.Default).bounds;
                 return;
             }
-            prefab = AssetDatabase.LoadAssetAtPath<GameObject>(folder + key + extension);
+            prefab = AssetDatabase.LoadAssetAtPath<GameObject>(folder + (assetName ?? key) + extension);
             renderers = prefab ? prefab.GetComponentsInChildren<MeshRenderer>()
                 .Where(renderer => renderer.enabled && renderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh)
                 .ToArray() : System.Array.Empty<MeshRenderer>();
@@ -78,6 +117,8 @@ namespace AIT.Riding.Editor
         }
 
         internal static DistrictBuildingModel Find(string key) => Catalog.FirstOrDefault(model => model.key == key);
+        internal Color DefaultPaint => renderers.SelectMany(renderer => renderer.sharedMaterials)
+            .FirstOrDefault(DistrictVehiclePaint.IsPaint)?.color ?? (Color)DistrictVehicleAppearance.Default.colour;
         internal static void Invalidate()
         {
             if (catalog != null)
@@ -85,9 +126,21 @@ namespace AIT.Riding.Editor
                     if (model.Thumbnail) Object.DestroyImmediate(model.Thumbnail);
             catalog = null;
             DistrictCornerBuilding.ClearPreviewMaterials();
+            DistrictPencilBuilding.ClearPreviewMaterials();
+            DistrictFacadeDetails.Clear();
         }
-        internal static Bounds BoundsOf(DistrictBuildingModel model, DistrictBuilding building = null) =>
-            model?.IsCorner == true && building != null ? new DistrictCornerBuilding(building.corner).bounds : model?.bounds ?? MissingBounds;
+        internal float DepthAdjustment(DistrictBuilding building) => SupportsDepth && building != null &&
+            float.IsFinite(building.depthAdjustment)
+                ? Mathf.Clamp(building.depthAdjustment, MinDepthAdjustment, MaxDepthAdjustment) : 0;
+
+        internal static Bounds BoundsOf(DistrictBuildingModel model, DistrictBuilding building = null)
+        {
+            if (model == null) return MissingBounds;
+            if (model.IsCorner && building != null) return new DistrictCornerBuilding(building.corner).bounds;
+            var adjusted = model.bounds;
+            adjusted.SetMinMax(adjusted.min - Vector3.forward * model.DepthAdjustment(building), adjusted.max);
+            return adjusted;
+        }
 
         internal static Quaternion Rotation(float yaw) => Quaternion.Euler(0, yaw, 0);
 
@@ -100,7 +153,7 @@ namespace AIT.Riding.Editor
             var local = new Ray(rotation * (ray.origin - DistrictGeometry.World(building.point)), rotation * ray.direction);
             var model = Find(building.model);
             return model?.IsCorner == true ? new DistrictCornerBuilding(building.corner).Hit(local, out distance) :
-                BoundsOf(model).IntersectRay(local, out distance);
+                BoundsOf(model, building).IntersectRay(local, out distance);
         }
 
         internal void RenderThumbnail()
@@ -140,9 +193,11 @@ namespace AIT.Riding.Editor
                 new Vector3(Mathf.Abs(axis.x), Mathf.Abs(axis.y), Mathf.Abs(axis.z)));
         }
 
-        internal GameObject CreateVisual(Transform parent, string name, HideFlags flags = HideFlags.None, DistrictBuilding building = null)
+        internal GameObject CreateVisual(Transform parent, string name, HideFlags flags = HideFlags.None,
+            DistrictBuilding building = null, System.Func<Material, Material> saveMaterial = null)
         {
-            if (IsCorner) return new DistrictCornerBuilding(building?.corner ?? DistrictCornerBuildingSize.Default).Create(parent, name, flags);
+            if (IsCorner) return new DistrictCornerBuilding(building?.corner ?? DistrictCornerBuildingSize.Default)
+                .Create(parent, name, flags, building?.cornerAppearance ?? default, saveMaterial);
             var house = new GameObject(name) { hideFlags = flags };
             house.transform.SetParent(parent, false);
             var content = new GameObject(prefab.name) { hideFlags = flags };
@@ -150,14 +205,30 @@ namespace AIT.Riding.Editor
             content.transform.localPosition = -origin;
             content.transform.localScale = prefab.transform.localScale;
             var copied = new Dictionary<Transform, Transform> { [prefab.transform] = content.transform };
+            float depth = DepthAdjustment(building);
             foreach (var source in renderers)
             {
                 var part = CopyTransform(source.transform).gameObject;
-                part.AddComponent<MeshFilter>().sharedMesh = source.GetComponent<MeshFilter>().sharedMesh;
+                var mesh = source.GetComponent<MeshFilter>().sharedMesh;
+                var toHouse = house.transform.worldToLocalMatrix * part.transform.localToWorldMatrix;
+                part.AddComponent<MeshFilter>().sharedMesh = depth == 0 ? mesh : StretchSideWall(mesh, toHouse, depth, flags);
                 var renderer = part.AddComponent<MeshRenderer>();
                 renderer.sharedMaterials = source.sharedMaterials;
                 renderer.shadowCastingMode = source.shadowCastingMode;
                 renderer.receiveShadows = source.receiveShadows;
+            }
+            if (category == Category.Vehicle && building != null)
+            {
+                var paint = building.vehicle;
+                if (!supportsLivery) paint.livery = DistrictVehicleLivery.Plain;
+                DistrictVehiclePaint.Apply(house, paint, saveMaterial);
+            }
+            if (IsPencil && building != null) DistrictPencilBuilding.Apply(house, building, flags, saveMaterial);
+            if (category == Category.Building && building != null)
+            {
+                DistrictFacadePaint.Apply(house, building.wallTint, building.facadeAppearance.finish, building.facadeAppearance.repaintWall,
+                    HasShopFront ? building.facadeAppearance.shopTrim : default, bounds.max.z, saveMaterial);
+                if (HasFacadeWindows || HasShopFront) DistrictFacadeDetails.Apply(house, this, building, flags, saveMaterial);
             }
             return house;
 
@@ -175,11 +246,36 @@ namespace AIT.Riding.Editor
             }
         }
 
+        static Mesh StretchSideWall(Mesh source, Matrix4x4 toHouse, float depth, HideFlags flags)
+        {
+            // The shop-house family shares this blank strip. The ground-floor
+            // frontage stays fixed and every feature behind the strip moves together.
+            const float rearEdge = 1.55f, frontEdge = 4.15f;
+            var mesh = Object.Instantiate(source);
+            mesh.name = source.name;
+            mesh.hideFlags = flags;
+            var vertices = mesh.vertices;
+            var change = toHouse.inverse.MultiplyVector(Vector3.back * depth);
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                float z = toHouse.MultiplyPoint3x4(vertices[i]).z;
+                vertices[i] += change * (1 - Mathf.InverseLerp(rearEdge, frontEdge, z));
+            }
+            mesh.vertices = vertices;
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         internal static void DestroyPreview(GameObject visual)
         {
             if (!visual) return;
-            if (visual.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh && !EditorUtility.IsPersistent(filter.sharedMesh))
-                Object.DestroyImmediate(filter.sharedMesh);
+            DistrictVehiclePaint.DestroyPreviewPaint(visual);
+            DistrictFacadePaint.Cleanup(visual);
+            DistrictPencilBuilding.DestroyAwningPreview(visual);
+            if (visual.GetComponent<MeshRenderer>()) DistrictCornerBuilding.DestroyWallPreview(visual);
+            foreach (var mesh in visual.GetComponentsInChildren<MeshFilter>().Select(filter => filter.sharedMesh)
+                .Where(mesh => mesh && !EditorUtility.IsPersistent(mesh)).Distinct())
+                Object.DestroyImmediate(mesh);
             Object.DestroyImmediate(visual);
         }
     }

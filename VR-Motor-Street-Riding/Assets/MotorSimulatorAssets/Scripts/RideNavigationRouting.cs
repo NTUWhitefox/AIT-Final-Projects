@@ -27,7 +27,11 @@ namespace AIT.Riding
         [Serializable] public sealed class Stop
         {
             public int forwardLane;
+            public int[] candidateLanes;
             public Vector3 position;
+
+            internal int[] Candidates => candidateLanes is { Length: > 0 } ? candidateLanes :
+                new[] { forwardLane, forwardLane + 1 };
         }
 
         public Junction[] junctions;
@@ -42,13 +46,14 @@ namespace AIT.Riding
             EnsureLines();
             var from = stops[origin];
             var to = stops[destination];
+            var destinations = to.Candidates;
             int count = lanes.Length;
             var previous = new int[count];
             var arrived = new bool[count];
             var costs = new float[count];
             Array.Fill(previous, -1);
             Array.Fill(costs, float.PositiveInfinity);
-            for (int i = from.forwardLane; i <= from.forwardLane + 1; i++)
+            foreach (int i in from.Candidates)
                 costs[i] = lines[i].Length - lines[i].Nearest(from.position);
 
             float best = float.PositiveInfinity;
@@ -64,7 +69,7 @@ namespace AIT.Riding
                 }
                 if (lane < 0) break;
                 arrived[lane] = true;
-                if (lane == to.forwardLane || lane == to.forwardLane + 1)
+                if (Array.IndexOf(destinations, lane) >= 0)
                 {
                     float end = lines[lane].Nearest(to.position);
                     float total = cost - lines[lane].Length + end;

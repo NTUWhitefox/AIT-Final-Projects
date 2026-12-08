@@ -227,8 +227,8 @@ namespace AIT.Riding
             }
 
             var map = session.districtMap;
-            const float height = 426;
             float aspect = map.worldBounds.width / map.worldBounds.height;
+            float height = Mathf.Min(426, 542 / aspect);
             float width = height * aspect;
             var target = Rect("Route preview", pageRoot, new Vector2(-175, 2), new Vector2(width, height));
             RideNavigationMap.Create(target, map, trial.Selected?.Path).Show(map.worldBounds, aspect);

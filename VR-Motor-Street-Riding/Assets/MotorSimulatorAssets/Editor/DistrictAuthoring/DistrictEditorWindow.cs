@@ -11,8 +11,8 @@ namespace AIT.Riding.Editor
     public sealed partial class DistrictEditorWindow : EditorWindow
     {
         public const string AuthoringScene = "Assets/Scenes/DistrictAuthoring.unity";
-        enum ToolMode { Select, DrawRoad, JoinAlley, JoinFromEdge, Markings, Junction, Buildings, CurvePoint }
-        static readonly string[] Tools = { "選取", "畫道路", "接支巷", "從路緣接出", "標線", "路口", "建築" };
+        enum ToolMode { Select, DrawRoad, JoinAlley, JoinFromEdge, Markings, Junction, Buildings, Roadside, CurvePoint }
+        static readonly string[] Tools = { "選取", "畫道路", "接支巷", "從路緣接出", "標線", "路口", "建築", "路側" };
         static readonly string[] LaneOptions = { "1 車道 · 雙向共用", "2 車道 · 每向 1", "4 車道 · 每向 2", "6 車道 · 每向 3" };
         static readonly int[] LaneCounts = { 1, 2, 4, 6 };
         static readonly string[] EndStyles = { "平封", "圓封" };
@@ -59,7 +59,7 @@ namespace AIT.Riding.Editor
             }
 
             internal string Label => edgeLabel ??
-                (node != null ? $"接既有路口 {node.id}" : road != null ? $"接到 {road.street.id} 中段" : null);
+                (node != null ? $"接既有節點 {node.id}" : road != null ? $"接到 {road.street.id} 中段" : null);
 
             internal DistrictNode Connect(DistrictDraft draft) => node ?? (road != null
                 ? draft.SplitStreet(road.street, road.curve, section.parameter, section.width) : draft.AddNode(point));
@@ -196,6 +196,7 @@ namespace AIT.Riding.Editor
             else if (mode == ToolMode.Markings) ShowMarkings();
             else if (mode == ToolMode.Junction) ShowJunction();
             else if (mode == ToolMode.Buildings) ShowBuildings();
+            else if (mode == ToolMode.Roadside) ShowRoadside();
             GUILayout.Space(8);
             ShowBuild();
             EditorGUILayout.EndScrollView();
@@ -203,14 +204,15 @@ namespace AIT.Riding.Editor
 
         string ToolHint() => mode switch
         {
-            ToolMode.DrawRoad => pending.HasValue ? "點空地或另一條道路作為終點。Esc 取消。" : "點起點。可接到既有路口或道路中段。",
-            ToolMode.JoinAlley => pending.HasValue ? "點空地或另一條道路作為巷尾。Esc 取消。" : "點既有路口，或點主街中段開新的巷口。",
+            ToolMode.DrawRoad => pending.HasValue ? "點空地或另一條道路作為終點。Esc 取消。" : "點起點。可接到既有節點或道路中段。",
+            ToolMode.JoinAlley => pending.HasValue ? "點空地或另一條道路作為巷尾。Esc 取消。" : "點既有節點，或點主街中段開新的巷口。",
             ToolMode.JoinFromEdge => pending.HasValue ? "點新道路的另一端。Esc 取消。" :
                 "點道路側邊、尾端或已接成的路口外緣。可連續接路，Esc 回到選取。",
             ToolMode.Markings => "點道路，選擇要繪製的分界、停止線、停等區或圖樣。",
-            ToolMode.Junction => "在 Scene View 點路口，或從下方選擇。點進口箭頭可編輯來向。",
-            ToolMode.Buildings => placingBuilding ? "點地圖放置建築。Esc 結束放置。" :
-                "點建築選取，或從縮圖選房型後按「放置」。",
+            ToolMode.Junction => "點節點或選擇已定義的路口。點進口箭頭可選試騎起點和編輯來向。",
+            ToolMode.Buildings => placingBuilding ? "點地圖放置物件。Esc 結束放置。" :
+                "點街景物件選取，或從縮圖選擇後按「放置」。",
+            ToolMode.Roadside => "點道路，選擇單側或一段距離來設置人行道、排水帶。",
             ToolMode.CurvePoint => "在已選街段上點一下，再拖動新增的曲線點。",
             _ => "點道路、端點或街角。拖動選取後出現的控制點。"
         };
@@ -254,6 +256,11 @@ namespace AIT.Riding.Editor
                         street.endWidth = Mathf.Max(.2f, to);
                     });
                 PanelLabel("最小每車道寬", $"{street.MinimumLaneWidth:F2} m");
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    ShowEndpointLock(draft.FindNode(street.start), "起點");
+                    ShowEndpointLock(draft.FindNode(street.end), "終點");
+                }
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (PanelButton("加曲線點")) SetMode(ToolMode.CurvePoint);
@@ -301,6 +308,8 @@ namespace AIT.Riding.Editor
             else if (node != null)
             {
                 PanelLabel($"{node.id}　道路端點", EditorStyles.boldLabel);
+                bool locked = PanelToggle("鎖定端點位置", node.positionLocked);
+                if (locked != node.positionLocked) SetEndpointLock(node, locked);
                 var roads = RoadsAt(node.id).ToArray();
                 foreach (var connected in roads)
                     PanelLabel(connected.street.id,
@@ -310,7 +319,7 @@ namespace AIT.Riding.Editor
                 {
                     var endStyle = (DistrictEndStyle)PanelPopup("尾端封口", (int)node.endStyle, EndStyles);
                     if (endStyle != node.endStyle) Edit("調整尾端封口", () => node.endStyle = endStyle);
-                    ShowLooseEndJoin(node, roads[0].street);
+                    if (!node.positionLocked) ShowLooseEndJoin(node, roads[0].street);
                 }
                 if (draft.CanMergeThrough(node.id) && PanelButton("合併相接路段"))
                     Edit("合併相接路段", () =>
@@ -322,13 +331,23 @@ namespace AIT.Riding.Editor
                 showCoordinates = PanelFoldout(showCoordinates, "精確座標");
                 if (showCoordinates)
                 {
+                    using var disabled = new EditorGUI.DisabledScope(node.positionLocked);
                     float x = PanelFloat("X (m)", node.point.x);
                     float z = PanelFloat("Z (m)", node.point.y);
                     var point = new Vector2(x, z);
-                    if (point != node.point) Edit("移動道路端點", () => node.point = point);
+                    if (!node.positionLocked && point != node.point) Edit("移動道路端點", () => node.MoveTo(point));
                 }
             }
         }
+
+        void ShowEndpointLock(DistrictNode node, string end)
+        {
+            if (node != null && PanelButton($"{(node.positionLocked ? "解鎖" : "鎖定")}{end} {node.id}"))
+                SetEndpointLock(node, !node.positionLocked);
+        }
+
+        void SetEndpointLock(DistrictNode node, bool locked) =>
+            Edit(locked ? "鎖定道路端點" : "解鎖道路端點", () => node.positionLocked = locked);
 
         void ShowLooseEndJoin(DistrictNode node, DistrictStreet street)
         {
@@ -347,6 +366,9 @@ namespace AIT.Riding.Editor
 
         void ShowBuild()
         {
+            var selectedLayout = mode == ToolMode.Junction ? CurrentSignalLayout() : null;
+            var start = selectedLayout?.plan?.enabled == true || selectedLayout?.HasPriorityControl == true
+                ? selectedLayout.approaches.FirstOrDefault(arm => arm.Id == signalArm) : null;
             foreach (var issue in geometry.issues.Take(5)) PanelNotice(issue.text, MessageType.Error);
             ShowSignalBuildErrors();
             if (geometry.issues.Count > 5) PanelLabel($"另有 {geometry.issues.Count - 5} 處，見 Scene View 標記。");
@@ -355,10 +377,11 @@ namespace AIT.Riding.Editor
                 signalBuildErrors.Count != 0 || DistrictRidePreview.Busy))
             {
                 if (PanelButton("重建並檢視場景", 31))
-                    DistrictRidePreview.Build(draft.gameObject.scene, selectedRoad, displayMode, startRide: false);
+                    DistrictRidePreview.Build(draft.gameObject.scene, selectedRoad, displayMode, startRide: false, approach: start?.Id);
                 displayMode = (RideDisplayMode)PanelPopup("試騎模式", (int)displayMode, new[] { "Desktop", "VR" });
+                if (start != null) PanelLabel("試騎起點", start.Label);
                 if (PanelButton("開始試騎", 31))
-                    DistrictRidePreview.Build(draft.gameObject.scene, selectedRoad, displayMode, startRide: true);
+                    DistrictRidePreview.Build(draft.gameObject.scene, selectedRoad, displayMode, startRide: true, approach: start?.Id);
             }
             if (!string.IsNullOrEmpty(DistrictRidePreview.Status)) PanelNotice(DistrictRidePreview.Status, MessageType.Info);
             if (DistrictRidePreview.Busy) Repaint();
@@ -401,7 +424,9 @@ namespace AIT.Riding.Editor
             }
             if (current.type == EventType.KeyDown && current.keyCode == KeyCode.Escape)
             {
-                if (placingSignalPole.HasValue) { placingSignalPole = null; Repaint(); view.Repaint(); }
+                if (placingRoadside) { ResetRoadsidePlacement(); message = null; Repaint(); view.Repaint(); }
+                else if (placingSignalPole.HasValue) { placingSignalPole = null; Repaint(); view.Repaint(); }
+                else if (waypointAction != 0) { waypointAction = 0; Repaint(); view.Repaint(); }
                 else SetMode(ToolMode.Select);
                 current.Use();
                 return;
@@ -476,12 +501,18 @@ namespace AIT.Riding.Editor
             foreach (var node in draft.nodes)
             {
                 bool selected = activeCorner == null && selectedNode == node.id;
+                if (node.positionLocked)
+                {
+                    DrawLockedEndpoint(node.point, selected);
+                    if (selected) DrawTag(node.point, node.id + " · 已鎖定");
+                    continue;
+                }
                 if (!showRoadGuides && !selected) continue;
                 Handles.color = RoadEdge;
                 DrawNodeRing(node.point, selected ? .091f : .063f, selected);
                 if (selected) DrawTag(node.point, node.id);
             }
-            if (showDimensions && mode is not (ToolMode.Junction or ToolMode.Buildings)) DrawMeasurements();
+            if (showDimensions && mode is not (ToolMode.Junction or ToolMode.Buildings or ToolMode.Roadside)) DrawMeasurements();
             foreach (var issue in geometry.issues)
             {
                 var at = DistrictGeometry.World(issue.point);
@@ -492,6 +523,7 @@ namespace AIT.Riding.Editor
 
             if (mode == ToolMode.Markings) DrawMarkingGuide(pointer);
             if (mode == ToolMode.Junction) DrawJunction(pointer);
+            else if (mode == ToolMode.Roadside) DrawRoadsideGuide(pointer);
             else if (mode != ToolMode.Buildings) DrawStopLineBadges(view);
             if (pointer is not { } mouse) return;
             Handles.color = Selected;
@@ -667,16 +699,26 @@ namespace AIT.Riding.Editor
             MoveHandle(last, p => SetTangent(street, p - selected.point, false), true);
         }
 
-        void NodeHandle(DistrictNode node) => MoveHandle(node.point, point =>
+        void NodeHandle(DistrictNode node)
         {
-            draggedNode = node.id;
-            node.point = point;
-        });
+            if (node.positionLocked) return;
+            MoveHandle(node.point, point =>
+            {
+                draggedNode = node.id;
+                node.MoveTo(point);
+            });
+        }
 
         void StreetEndHandle(DistrictStreet street, bool start)
         {
             var node = draft.FindNode(start ? street.start : street.end);
             var offset = start ? street.startOffset : street.endOffset;
+            if (node.positionLocked)
+            {
+                if (offset != Vector2.zero && Event.current.type == EventType.Repaint)
+                    DrawLockedEndpoint(node.point + offset, true);
+                return;
+            }
             if (offset == Vector2.zero)
             {
                 NodeHandle(node);
@@ -733,10 +775,11 @@ namespace AIT.Riding.Editor
             message = null;
             if (mode == ToolMode.Markings) ClickMarkings(point);
             else if (mode == ToolMode.Junction) ClickJunction(point);
+            else if (mode == ToolMode.Roadside) ClickRoadside(point);
             else if (mode == ToolMode.Select)
             {
                 ClearSelection();
-                var node = showRoadGuides ? PickNode(point) : null;
+                var node = PickNode(point, lockedOnly: !showRoadGuides);
                 var corner = showRoadGuides ? geometry.corners.OrderBy(value => Vector2.Distance(value.Marker, point)).FirstOrDefault() : null;
                 if (corner != null && Near(corner.Marker, point, .092f) &&
                     (node == null || (corner.Marker - point).sqrMagnitude < (node.point - point).sqrMagnitude))
@@ -915,9 +958,9 @@ namespace AIT.Riding.Editor
         {
             EndDrag();
             if (!history.Restore(draft, forward)) return;
-            bool keepBuildingsOpen = mode == ToolMode.Buildings;
+            var previous = mode;
             CancelTool();
-            if (keepBuildingsOpen) mode = ToolMode.Buildings;
+            if (previous is ToolMode.Buildings or ToolMode.Roadside or ToolMode.Junction) mode = previous;
             if (draft.FindBuilding(selectedBuilding) == null) selectedBuilding = null;
             if (selectedRoad != null && draft.FindStreet(selectedRoad) == null) ClearSelection();
             if (selectedNode != null && draft.FindNode(selectedNode) == null) ClearSelection();
@@ -945,15 +988,23 @@ namespace AIT.Riding.Editor
             pending = null;
             CancelMarkPlacement();
             CancelBuildingPlacement();
+            ResetRoadsidePlacement();
             placingSignalPole = null;
+            waypointAction = 0;
             mode = ToolMode.Select;
             message = null;
         }
-        void ClearSelection() { selectedRoad = selectedNode = firstCornerRoad = secondCornerRoad = null; selectedKnot = -1; }
+        void ClearSelection()
+        {
+            selectedRoad = selectedNode = firstCornerRoad = secondCornerRoad = null;
+            selectedKnot = -1;
+            ResetRoadsidePlacement();
+        }
         DistrictGeometry.Corner CurrentCorner() => geometry?.corners.Find(corner =>
             corner.node == selectedNode && corner.first == firstCornerRoad && corner.second == secondCornerRoad);
 
-        DistrictNode PickNode(Vector2 p, string excludedNode = null) => draft.nodes.Where(node => node.id != excludedNode)
+        DistrictNode PickNode(Vector2 p, string excludedNode = null, bool lockedOnly = false) =>
+            draft.nodes.Where(node => node.id != excludedNode && (!lockedOnly || node.positionLocked))
             .OrderBy(node => (node.point - p).sqrMagnitude)
             .FirstOrDefault(node => excludedNode == null ? Near(node.point, p, .087f) : Vector2.Distance(node.point, p) < 1);
         static bool Near(Vector2 a, Vector2 b, float size) =>

@@ -37,6 +37,7 @@ public static class DistrictAuthoringCheck
     public static void Prepare()
     {
         CheckEditableLineSections();
+        CheckRoadsideSections();
         CheckMarkings();
         CheckCrosswalksAtJunctionMouths();
         CheckScooterBox();
@@ -45,6 +46,7 @@ public static class DistrictAuthoringCheck
         CheckConnectionsFromRoadEdges();
         CheckEndCapsAndThroughConnections();
         CheckStaggeredJunctions();
+        CheckEndpointLocks();
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         var draft = new GameObject("District").AddComponent<DistrictDraft>();
         CheckBranchLifecycle(draft);
@@ -110,10 +112,12 @@ public static class DistrictAuthoringCheck
         CheckDimensionsAndPreview(draft);
         var buildingFixture = AddBuildingFixture(draft);
         var cornerFixture = CheckCornerBuilding(draft);
+        draft.nodes[0].positionLocked = true;
         EditorSceneManager.MarkSceneDirty(scene);
         Require(EditorSceneManager.SaveScene(scene, DistrictEditorWindow.AuthoringScene), "Could not save street data.");
         scene = EditorSceneManager.OpenScene(DistrictEditorWindow.AuthoringScene);
         var reopened = scene.GetRootGameObjects().Single().GetComponent<DistrictDraft>();
+        Require(reopened.nodes[0].positionLocked && !reopened.nodes[1].positionLocked, "Endpoint locks did not survive reopening.");
         Require(reopened.streets.Last().knots.Count == 1 && reopened.corners.Count == 2, "Road changes did not survive reopening.");
         var reopenedBuilding = reopened.FindBuilding(buildingFixture.id);
         Require(reopened.buildings.Count == 3 && reopenedBuilding.model == buildingFixture.model &&
@@ -419,6 +423,53 @@ public static class DistrictAuthoringCheck
         Object.DestroyImmediate(car);
     }
 
+    static void CheckRoadsideSections()
+    {
+        var host = new GameObject("Roadside fixture");
+        try
+        {
+            var draft = host.AddComponent<DistrictDraft>();
+            var a = draft.AddNode(new Vector2(-30, 0));
+            var b = draft.AddNode(new Vector2(30, 0));
+            var main = draft.AddStreet(a, b, 4, 14.5f);
+            main.leftRoadside = new DistrictRoadsideStyle(DistrictRoadsideKind.Sidewalk) { width = 2.2f };
+            DistrictRoadside.ReplaceSpan(main, new DistrictRoadsideSpan { from = 12, to = 36,
+                style = new DistrictRoadsideStyle(DistrictRoadsideKind.None) });
+            var curve = new DistrictCurve(main, a.point, b.point);
+            var node = draft.SplitStreet(main, curve, .5f, 14.5f);
+            var continuation = draft.streets[1];
+            var branch = draft.AddStreet(node, draft.AddNode(new Vector2(0, 30)), 1, 4.2f);
+            Require(DistrictRoadside.At(main, false, 20).kind == DistrictRoadsideKind.None &&
+                DistrictRoadside.At(continuation, false, 3).kind == DistrictRoadsideKind.None &&
+                DistrictRoadside.At(continuation, false, 9).width == 2.2f &&
+                DistrictRoadside.At(continuation, true, 3).kind == DistrictRoadsideKind.Drainage,
+                "A split did not retain its independent roadside spans.");
+            var junction = DistrictGeometry.Build(draft);
+            Require(junction.issues.Count == 0, Issues(junction));
+            var layers = DistrictPavement.Build(junction);
+            var raised = layers.Single(layer => layer.name == "Sidewalk paving").surface.vertices;
+            var drain = layers.Single(layer => layer.name == "Drainage").surface.vertices;
+            Require(raised.All(vertex => vertex.y >= .010f && vertex.z >= 7.24f) &&
+                raised.Any(vertex => vertex.y > .11f) && raised.Any(vertex => vertex.y < .012f) &&
+                drain.Any(vertex => vertex.y < .025f) && layers.Any(layer => layer.name == "Drain openings"),
+                "Roadside placement lost its height, side, or drainage covers.");
+            var halfway = raised.Where(vertex => Mathf.Abs(vertex.x + 18.9f) < .035f).ToArray();
+            Require(halfway.Any(vertex => vertex.z > 9f && vertex.y > .06f && vertex.y < .08f),
+                "The sidewalk gap did not retain a rounded, descending approach.");
+            draft.RemoveStreet(branch);
+            Require(draft.streets.Count == 1 && DistrictRoadside.At(main, false, 34).kind == DistrictRoadsideKind.None &&
+                DistrictRoadside.At(main, false, 38).width == 2.2f, "Joining moved a retained roadside range.");
+            var data = JsonUtility.ToJson(draft);
+            main.leftRoadside = default;
+            main.roadside.Clear();
+            JsonUtility.FromJsonOverwrite(data, draft);
+            Require(DistrictRoadside.At(draft.streets[0], false, 38).width == 2.2f &&
+                DistrictRoadside.At(draft.streets[0], false, 34).kind == DistrictRoadsideKind.None,
+                "The district snapshot did not retain the roadside configuration.");
+        }
+        finally { Object.DestroyImmediate(host); }
+    }
+
     static void CheckEditableLineSections()
     {
         var draft = new GameObject("Editable default markings").AddComponent<DistrictDraft>();
@@ -519,8 +570,9 @@ public static class DistrictAuthoringCheck
             yellow.Any(vertex => vertex.z > .08f) && yellow.Any(vertex => vertex.z < -.08f),
             "The centre line was not blank outside its double-line override.");
         var white = layers.Single(layer => layer.name == "Lane edge").surface.vertices;
-        Require(!white.Any(vertex => vertex.x > 10.01f && vertex.x < 19.99f && vertex.z < -6.95f) &&
-            white.Any(vertex => vertex.x > 25 && vertex.x < 34 && vertex.z < -6.95f),
+        var red = layers.Single(layer => layer.name == "Alley red line").surface.vertices;
+        Require(!red.Any(vertex => vertex.x > 10.01f && vertex.x < 19.99f && vertex.z < -6.95f) &&
+            red.Any(vertex => vertex.x > 25 && vertex.x < 34 && vertex.z < -6.95f),
             "The curb gap affected the wrong stretch.");
         Require(white.Any(vertex => Mathf.Abs(vertex.x - 43) < .16f && vertex.z < -6) &&
             white.Any(vertex => Mathf.Abs(vertex.x - 40) < .12f && vertex.z < -6), "Stop line or shared scooter box mesh is missing.");
@@ -850,6 +902,46 @@ public static class DistrictAuthoringCheck
         return inside;
     }
 
+    static void CheckEndpointLocks()
+    {
+        var host = new GameObject("Endpoint lock fixture");
+        try
+        {
+            var draft = host.AddComponent<DistrictDraft>();
+            draft.AddExample();
+            var shared = draft.nodes[2];
+            var end = draft.nodes[3];
+            var attached = draft.streets.Last();
+            Vector2 original = shared.point;
+            var history = new DistrictHistory();
+            history.Sync(draft);
+            string before = JsonUtility.ToJson(draft);
+            shared.positionLocked = true;
+            history.Record(draft, before, "Lock endpoint");
+            shared.MoveTo(original + Vector2.one);
+            Require(shared.point == original, "A locked junction moved.");
+            Require(history.Restore(draft, false) && !draft.FindNode(shared.id).positionLocked, "Lock undo failed.");
+            Require(history.Restore(draft, true) && draft.FindNode(shared.id).positionLocked, "Lock redo failed.");
+            shared = draft.FindNode(shared.id);
+            end = draft.FindNode(end.id);
+            attached = draft.FindStreet(attached.id);
+            end.positionLocked = true;
+            draft.JoinLooseEnd(end, draft.nodes[0], attached);
+            Require(attached.end == end.id && draft.FindNode(end.id) == end, "Joining rewired a locked loose end.");
+            draft.RemoveStreet(attached);
+            Require(draft.FindNode(shared.id) == shared && draft.streets.Count == 2 && !draft.CanMergeThrough(shared.id),
+                "Deleting a branch merged its locked junction.");
+            var fresh = draft.AddNode(original + new Vector2(2, 30));
+            draft.AddStreet(shared, fresh, 1, 4.2f);
+            Require(shared.point == original && draft.streets.Last().start == shared.id,
+                "A locked junction could not accept a new connection.");
+            shared.positionLocked = false;
+            shared.MoveTo(original + Vector2.one);
+            Require(shared.point == original + Vector2.one, "An unlocked junction could not be moved.");
+        }
+        finally { Object.DestroyImmediate(host); }
+    }
+
     static void CheckBranchLifecycle(DistrictDraft draft)
     {
         draft.AddExample();
@@ -929,14 +1021,15 @@ public static class DistrictAuthoringCheck
             "An endpoint drag did not revert as one step.");
         focusRoad = draft.streets[0];
         var original = DistrictGeometry.Build(draft);
-        var white = DistrictPavement.Build(original).Single(layer => layer.name == "Lane edge");
+        int whiteTriangles = DistrictPavement.Build(original).Where(layer => layer.name == "Lane edge")
+            .Sum(layer => layer.surface.triangles.Count);
         focusRoad.SetLaneCount(4);
         focusRoad.startWidth = 14.5f;
         focusRoad.endWidth = 15.5f;
         Require(Mathf.Abs(focusRoad.LaneWidth(focusRoad.startWidth) - 3.25f) < .001f, "Four-lane width is wrong.");
         var changed = DistrictGeometry.Build(draft);
         var widerWhite = DistrictPavement.Build(changed).Single(layer => layer.name == "Lane edge");
-        Require(widerWhite.surface.triangles.Count > white.surface.triangles.Count, "Four-lane markings were missing.");
+        Require(widerWhite.surface.triangles.Count > whiteTriangles, "Four-lane markings were missing.");
         focusRoad.SetLaneCount(2);
         focusRoad.startWidth = focusRoad.endWidth = 8;
         var preview = new DistrictSurfacePreview();
