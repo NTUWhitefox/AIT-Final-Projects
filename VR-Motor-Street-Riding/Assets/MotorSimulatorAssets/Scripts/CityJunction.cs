@@ -47,8 +47,11 @@ namespace AIT.Riding
             {
                 if (!entry.vehicle || entry.vehicle == car) continue;
                 if ((signalControlled && entry.phaseA != phaseA) || turn == null || entry.turn == null ||
-                    turn.movementId == 0 || entry.turn.movementId == 0 || turn.conflictingMovements == null ||
-                    turn.movementId == entry.turn.movementId || Array.IndexOf(turn.conflictingMovements, entry.turn.movementId) >= 0)
+                    turn.movementId == 0 || entry.turn.movementId == 0 || turn.conflictingMovements == null)
+                    return entry.vehicle;
+                if (turn.movementId == entry.turn.movementId
+                    ? !turn.permitsFollowingInJunction || !entry.vehicle.AdvancingThrough(turn)
+                    : Array.IndexOf(turn.conflictingMovements, entry.turn.movementId) >= 0)
                     return entry.vehicle;
             }
             return null;

@@ -74,7 +74,11 @@ namespace AIT.Riding.Editor
                     if (type?.IsPencil == true) ShowPencilAppearance(placed);
                     if (type?.Available == true && type.category == DistrictBuildingModel.Category.Building && !type.IsCorner)
                         ShowFacadeTint(type, placed);
-                    if (type?.Available == true && type.category == DistrictBuildingModel.Category.Vehicle) ShowVehiclePaint(type, placed);
+                    if (type?.Available == true && type.category == DistrictBuildingModel.Category.Vehicle)
+                    {
+                        ShowVehiclePaint(type, placed);
+                        ShowParkingPassage(placed);
+                    }
                     if (type?.Available == true && PanelButton("複製並放置"))
                         BeginBuildingPlacement(type, placed.yaw, placed);
                     using (new EditorGUI.DisabledScope(model?.Available != true || placed.model == model.key))
@@ -326,7 +330,11 @@ namespace AIT.Riding.Editor
             else if (selected != null)
             {
                 DrawBuildingHandles(selected);
-                if (current.type == EventType.Repaint) DrawBuildingGuide(selected, true);
+                if (current.type == EventType.Repaint)
+                {
+                    DrawBuildingGuide(selected, true);
+                    if (sceneryPalette == DistrictBuildingModel.Category.Vehicle) DrawParkingPassage(selected);
+                }
             }
             if (current.type == EventType.Repaint && !placingBuilding && buildingDragLabel == null)
             {

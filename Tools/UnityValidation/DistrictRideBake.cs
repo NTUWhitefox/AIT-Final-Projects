@@ -55,7 +55,8 @@ public static class DistrictRideBake
         var roadRoot = new GameObject("District ride preview");
         var areas = new List<CityRoadArea>();
         var boundary = new List<Vector3>();
-        foreach (var layer in DistrictPavement.Build(layout, Area, Boundary)) AddSurface(roadRoot, layer);
+        var paving = DistrictPavement.Build(layout, Area, Boundary);
+        foreach (var layer in paving) AddSurface(roadRoot, layer);
         var measures = layout.roads.SelectMany(road => road.sections.Skip(1).SelectMany((section, i) =>
             new[] { World(road.sections[i].point), World(section.point) })).ToArray();
 
@@ -100,8 +101,11 @@ public static class DistrictRideBake
             data.approaches = junction.approaches.Select(BakeApproachData).ToArray();
             data.movements = junction.movements.Select(BakeMovement).ToArray();
         }
-        var navigation = DistrictTrafficBake.Build(roadRoot.transform, template, session, layout, signalLayouts, unsignalizedLayouts, network);
-        BuildBuildings(roadRoot.transform, buildings);
+        var obstacles = BuildBuildings(roadRoot.transform, buildings);
+        var navigation = DistrictTrafficBake.Build(roadRoot.transform, template, session, layout, signalLayouts,
+            unsignalizedLayouts, network, obstacles, out var parking);
+        DistrictWalkBake.Build(roadRoot.transform, template, session, roadRoot.GetComponentInChildren<DistrictTrafficFlow>(),
+            layout, paving, obstacles, parking, File.GetLastWriteTimeUtc(authoring.path).Ticks, signalLayouts);
         DistrictNavigationBake.Build(roadRoot, session, layout, buildings, navigation, Output);
         EditorSceneManager.CloseScene(template, true);
         EditorSceneManager.CloseScene(authoring, true);
@@ -143,9 +147,10 @@ public static class DistrictRideBake
         return (road, section.At(direction * lateral), direction * section.forward);
     }
 
-    static void BuildBuildings(Transform parent, IReadOnlyList<DistrictBuilding> buildings)
+    static List<DistrictPlacedObstacle> BuildBuildings(Transform parent, IReadOnlyList<DistrictBuilding> buildings)
     {
-        if (buildings.Count == 0) return;
+        var obstacles = new List<DistrictPlacedObstacle>();
+        if (buildings.Count == 0) return obstacles;
         var root = new GameObject("Buildings");
         root.transform.SetParent(parent, false);
         var materials = new Dictionary<string, Material>();
@@ -157,6 +162,14 @@ public static class DistrictRideBake
             var visual = model.CreateVisual(root.transform, building.id + " · " + model.label, building: building,
                 saveMaterial: SaveMaterial);
             DistrictBuildingModel.SetPose(visual.transform, building);
+            var obstacle = new DistrictPlacedObstacle(building, model);
+            obstacles.Add(obstacle);
+            if (obstacle.parked)
+            {
+                var collider = visual.AddComponent<BoxCollider>();
+                collider.center = obstacle.localBounds.center;
+                collider.size = obstacle.localBounds.size;
+            }
             var filters = visual.GetComponentsInChildren<MeshFilter>()
                 .Where(filter => filter.sharedMesh && !AssetDatabase.Contains(filter.sharedMesh)).ToArray();
             for (int i = 0; i < filters.Length; i++)
@@ -169,6 +182,7 @@ public static class DistrictRideBake
                 filter.sharedMesh = Save(filter.sharedMesh, name + ".asset");
             }
         }
+        return obstacles;
 
         Material SaveMaterial(Material material)
         {

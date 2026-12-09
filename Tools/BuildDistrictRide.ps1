@@ -35,7 +35,12 @@ try {
     New-Item -ItemType Directory -Path $editor -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictRideBake.cs") -Destination $editor -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictTrafficBake.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictTrafficLamps.cs") -Destination $editor -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictNavigationBake.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictScooterVariants.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictPlacedObstacle.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictWalkBake.cs") -Destination $editor -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictPedestrianLooks.cs") -Destination $editor -Force
     $method = "DistrictRideBake.Build"
     if ($Verify) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot "UnityValidation/DistrictAuthoringCheck.cs") -Destination $editor -Force

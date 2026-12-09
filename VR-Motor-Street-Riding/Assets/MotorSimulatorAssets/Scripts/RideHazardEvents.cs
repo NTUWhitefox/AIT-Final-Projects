@@ -164,6 +164,8 @@ namespace AIT.Riding
             }
             if (site.rollDistance > 0 && (candidate.rolled > 0 || gap / riderSpeed <= goal + 1.25f) && gap > 1)
             {
+                if (!CurbMergeClear(site, candidate.Offset, site.rollDistance - candidate.rolled))
+                    return false;
                 Vector3 stepStart = site.actor.transform.position;
                 float speed = Mathf.Min(riderSpeed * .48f, 4.4f);
                 float step = Mathf.Min(site.rollDistance - candidate.rolled, speed * Time.fixedDeltaTime);
@@ -182,6 +184,7 @@ namespace AIT.Riding
             gap = ApproachGap(candidate, player);
             float lead = gap / closingSpeed;
             if (lead > goal || lead < goal - (roadside ? .38f : .14f)) return false;
+            if (!CurbMergeClear(site, candidate.Offset)) return false;
             if (!traffic.HazardEntryClear(site.actor, site.path, candidate.Offset, site.speed * 1.25f,
                 player, site.conflict + candidate.Offset)) return false;
 
@@ -197,6 +200,23 @@ namespace AIT.Riding
             ride.Emit("hazard_onset", Detail(FormattableString.Invariant(
                 $"sim_s={began:F3};speed_kph={riderSpeed * 3.6f:F2};cap_kph={ride.StageSpeedCapKph:F1};target_lead_s={goal:F2};projected_lead_s={lead:F3};closing_mps={closingSpeed:F2};gap_m={gap:F2};indicator={site.indicate};walked_m={Mathf.Abs(candidate.walked):F2}")));
             return true;
+        }
+
+        bool CurbMergeClear(RideHazardSite site, Vector3 offset, float roll = 0)
+        {
+            if (site.kind != RideHazardKind.CurbMerge) return true;
+            Vector3[] path = site.path;
+            if (roll > .01f)
+            {
+                path = new Vector3[site.path.Length + 1];
+                path[0] = site.path[0];
+                for (int i = 0; i < site.path.Length; i++) path[i + 1] = site.path[i] + site.approach * roll;
+            }
+            float length = 0;
+            for (int i = 1; i < path.Length; i++)
+                length += Vector3.Distance(path[i - 1], path[i]);
+            float padding = site.actor.body is BoxCollider box ? box.size.z * .5f + .45f : 1.6f;
+            return traffic.HazardPedestriansClear(path, offset, padding, length / Mathf.Max(1, site.speed) + 1.2f);
         }
 
         static float ApproachGap(State state, Vector3 rider)

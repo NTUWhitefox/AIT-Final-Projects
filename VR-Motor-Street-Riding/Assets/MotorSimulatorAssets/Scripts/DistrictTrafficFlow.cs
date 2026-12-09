@@ -10,6 +10,7 @@ namespace AIT.Riding
         public RideTestSession session;
         public CityTrafficVehicle[] vehicles;
         public CityPedestrian[] pedestrians;
+        public DistrictPedestrianFlow walking;
         public RideHazardEvents hazards;
 
         readonly Dictionary<CityTrafficVehicle, BoxCollider> bodies = new();
@@ -26,18 +27,30 @@ namespace AIT.Riding
             CollectObstacles(vehicle, null);
             float horizon = Mathf.Max(7, vehicle.Speed * vehicle.Speed / (2 * vehicle.braking) +
                 vehicle.Speed * vehicle.followingTime + 4);
-            return ClearDistance(vehicle, vehicle.Progress, horizon);
+            float room = ClearDistance(vehicle, vehicle.Progress, horizon, out var walker);
+            if (walking && walker != null && room < 1.35f && vehicle.Speed < .45f)
+                walking.NoteStoppedVehicle(walker, vehicle);
+            return room;
         }
 
         internal bool ExitClear(CityTrafficVehicle vehicle, float junctionExit, float rearClear)
         {
             // Called immediately after the same vehicle's approach sweep.
             float distance = Mathf.Max(0, rearClear - junctionExit) + .45f;
-            return ClearDistance(vehicle, junctionExit, distance) >= distance - .001f;
+            return ClearDistance(vehicle, junctionExit, distance, out _) >= distance - .001f;
         }
 
-        float ClearDistance(CityTrafficVehicle vehicle, float start, float length)
+        internal bool PassageClear(CityTrafficVehicle vehicle, float clear, CityTrafficTurn turn = null)
         {
+            float distance = Mathf.Max(.45f, clear - vehicle.Progress + .45f);
+            return ClearDistance(vehicle, vehicle.Progress, distance, out _, turn?.permitsFollowingInJunction == true ? turn : null) >=
+                distance - .001f;
+        }
+
+        float ClearDistance(CityTrafficVehicle vehicle, float start, float length, out DistrictPedestrianFlow.Walker blocker,
+            CityTrafficTurn following = null)
+        {
+            blocker = null;
             if (obstacles.Count == 0) return length;
             var body = bodies[vehicle];
             vehicle.Sample(start, out var origin, out _, out _);
@@ -46,7 +59,8 @@ namespace AIT.Riding
                 new Vector2(body.size.x * .5f + .13f, body.size.z * .5f + .13f).magnitude;
             nearby.Clear();
             foreach (var obstacle in obstacles)
-                if (obstacle.Within(origin, radius)) nearby.Add(obstacle);
+                if (obstacle.Within(origin, radius) && (following == null || !obstacle.vehicle ||
+                    !obstacle.vehicle.AdvancingThrough(following))) nearby.Add(obstacle);
             if (nearby.Count == 0) return length;
 
             const float spacing = .4f;
@@ -57,8 +71,16 @@ namespace AIT.Riding
                 vehicle.Sample(start + distance, out var axle, out float yaw, out _);
                 var rotation = Quaternion.Euler(0, yaw, 0);
                 var p = axle - rotation * Vector3.forward * vehicle.rearAxleZ;
-                if (Blocked(VehicleBox(body, p, rotation, .13f), nearby))
-                    return Mathf.Max(0, distance - spacing);
+                var moving = VehicleBox(body, p, rotation, .13f);
+                bool blocked = false;
+                foreach (var obstacle in nearby)
+                {
+                    if (!moving.Overlaps(obstacle)) continue;
+                    blocked = true;
+                    blocker ??= obstacle.walker;
+                    if (blocker != null) break;
+                }
+                if (blocked) return Mathf.Max(0, distance - spacing);
             }
             return length;
         }
@@ -70,6 +92,78 @@ namespace AIT.Riding
             for (int i = 0; i <= samples; i++)
                 if (Blocked(PedestrianBox(Vector3.Lerp(from, to, (float)i / samples)), obstacles)) return false;
             return true;
+        }
+
+        internal bool WalkerStepClear(Vector3 from, Vector3 next, Vector3 lookAhead)
+        {
+            const float anticipation = .42f;
+            var origin = PedestrianBox(from);
+            var foot = PedestrianBox(next);
+            var projected = PedestrianBox(lookAhead);
+            foreach (var vehicle in vehicles)
+            {
+                if (!vehicle.isActiveAndEnabled || (vehicle.transform.position - from).sqrMagnitude > 12 * 12) continue;
+                var pose = vehicle.transform;
+                var body = bodies[vehicle];
+                bool near = foot.Overlaps(VehicleBox(body, pose.position, pose.rotation, .05f));
+                vehicle.Sample(vehicle.Progress + vehicle.Speed * anticipation, out var axle, out float yaw, out _);
+                var rotation = Quaternion.Euler(0, yaw, 0);
+                var forecast = axle - rotation * Vector3.forward * vehicle.rearAxleZ;
+                bool risk = projected.Overlaps(VehicleBox(body, forecast, rotation, .08f));
+                if (!near && !risk) continue;
+                if (vehicle.Speed >= .45f) return false;
+                var actual = VehicleBox(body, pose.position, pose.rotation, 0);
+                float before = actual.Gap(origin), after = actual.Gap(foot);
+                // Inside the buffer, only a step that opens the gap may be taken.
+                if (after <= before + .00001f || after < 0 && before >= 0 ||
+                    risk && actual.Gap(projected) < after - .002f) return false;
+            }
+            var rider = session.Model;
+            var heading = Quaternion.Euler(0, rider.yaw, 0);
+            if (foot.Overlaps(RiderBox()) || projected.Overlaps(new Footprint(
+                rider.position + heading * Vector3.forward * (rider.speed * anticipation), heading, new Vector2(.39f, .99f))))
+                return false;
+            return !hazards || !hazards.Available || HazardActorsClear();
+
+            bool HazardActorsClear()
+            {
+                foreach (var site in hazards.sites)
+                    if (site.actor.isActiveAndEnabled &&
+                        foot.Overlaps(HazardBox(site.actor, site.actor.transform.position, site.actor.transform.rotation))) return false;
+                return true;
+            }
+        }
+
+        internal bool ClearsStoppedVehicle(Vector3 point, CityTrafficVehicle vehicle)
+        {
+            if (!vehicle || !vehicle.isActiveAndEnabled) return true;
+            var walker = PedestrianBox(point);
+            var body = bodies[vehicle];
+            for (float d = 0; d <= 3.2f; d += .4f)
+            {
+                vehicle.Sample(vehicle.Progress + d, out var axle, out float yaw, out _);
+                var rotation = Quaternion.Euler(0, yaw, 0);
+                if (walker.Overlaps(VehicleBox(body, axle - rotation * Vector3.forward * vehicle.rearAxleZ, rotation, .22f)))
+                    return false;
+            }
+            return true;
+        }
+
+        internal bool HazardPedestriansClear(Vector3[] path, Vector3 offset, float padding, float seconds)
+            => !walking || walking.ClearOfPedestrians(path, offset, padding, seconds);
+
+        internal bool WalkerCrossingClear(Vector3 from, Vector3 to)
+        {
+            var direction = Vector3.ProjectOnPlane(to - from, Vector3.up);
+            var corridor = new Footprint((from + to) * .5f, Quaternion.LookRotation(direction),
+                new Vector2(.45f, direction.magnitude * .5f - .12f));
+            foreach (var vehicle in vehicles)
+            {
+                if (!vehicle.isActiveAndEnabled) continue;
+                var pose = vehicle.transform;
+                if (corridor.Overlaps(VehicleBox(bodies[vehicle], pose.position, pose.rotation, .04f))) return false;
+            }
+            return !corridor.Overlaps(RiderBox());
         }
 
         internal bool HazardStepClear(RideHazardActor actor, Vector3 point, Quaternion heading)
@@ -118,10 +212,13 @@ namespace AIT.Riding
             {
                 if (vehicle == exceptVehicle || !vehicle.isActiveAndEnabled) continue;
                 var pose = vehicle.transform;
-                obstacles.Add(VehicleBox(bodies[vehicle], pose.position, pose.rotation, 0));
+                obstacles.Add(VehicleBox(bodies[vehicle], pose.position, pose.rotation, 0, vehicle));
             }
             foreach (var actor in pedestrians)
                 if (actor != exceptActor && actor.isActiveAndEnabled) obstacles.Add(PedestrianBox(actor.transform.position));
+            if (walking)
+                foreach (var walker in walking.walkers)
+                    if (walker.body && walker.body.gameObject.activeInHierarchy) obstacles.Add(PedestrianBox(walker.body.position, walker));
             if (hazards && hazards.Available)
                 foreach (var site in hazards.sites)
                 {
@@ -137,11 +234,11 @@ namespace AIT.Riding
             actor.body is BoxCollider box ? VehicleBox(box, position, rotation, 0)
                 : PedestrianBox(position);
 
-        static Footprint VehicleBox(BoxCollider body, Vector3 position, Quaternion rotation, float margin) =>
-            new(position + rotation * body.center, rotation, new Vector2(body.size.x * .5f + margin, body.size.z * .5f + margin));
+        static Footprint VehicleBox(BoxCollider body, Vector3 position, Quaternion rotation, float margin, CityTrafficVehicle vehicle = null) =>
+            new(position + rotation * body.center, rotation, new Vector2(body.size.x * .5f + margin, body.size.z * .5f + margin), vehicle);
 
-        static Footprint PedestrianBox(Vector3 position) =>
-            new(position, Quaternion.identity, new Vector2(.26f, .26f));
+        static Footprint PedestrianBox(Vector3 position, DistrictPedestrianFlow.Walker walker = null) =>
+            new(position, Quaternion.identity, new Vector2(.26f, .26f), walker: walker);
 
         static bool Blocked(Footprint candidate, List<Footprint> obstacles)
         {
@@ -152,17 +249,32 @@ namespace AIT.Riding
 
         readonly struct Footprint
         {
+            public readonly CityTrafficVehicle vehicle;
+            public readonly DistrictPedestrianFlow.Walker walker;
             readonly Vector2 centre, right, forward, half;
             readonly float radius;
 
-            public Footprint(Vector3 centre, Quaternion direction, Vector2 half)
+            public Footprint(Vector3 centre, Quaternion direction, Vector2 half, CityTrafficVehicle vehicle = null,
+                DistrictPedestrianFlow.Walker walker = null)
             {
+                this.vehicle = vehicle;
+                this.walker = walker;
                 this.centre = Flat(centre);
                 right = Flat(direction * Vector3.right);
                 forward = Flat(direction * Vector3.forward);
                 this.half = half;
                 radius = half.magnitude;
             }
+
+            public float Gap(Footprint other)
+            {
+                var delta = other.centre - centre;
+                return Mathf.Max(Mathf.Max(Gap(right, delta, other), Gap(forward, delta, other)),
+                    Mathf.Max(Gap(other.right, delta, other), Gap(other.forward, delta, other)));
+            }
+
+            float Gap(Vector2 axis, Vector2 delta, Footprint other) =>
+                Mathf.Abs(Vector2.Dot(delta, axis)) - Extent(axis) - other.Extent(axis);
 
             public bool Within(Vector3 point, float reach)
             {

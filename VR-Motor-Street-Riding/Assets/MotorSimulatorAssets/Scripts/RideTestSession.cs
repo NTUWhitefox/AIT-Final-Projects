@@ -165,9 +165,12 @@ namespace AIT.Riding
             }
         }
 
+        internal static float FixedRenderFraction =>
+            Mathf.Clamp01((float)((Time.timeAsDouble - Time.fixedTimeAsDouble) / Time.fixedDeltaTime));
+
         void LateUpdate()
         {
-            float t = Running ? Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime) : 1;
+            float t = Running ? FixedRenderFraction : 1;
             vehicleRoot.SetPositionAndRotation(Vector3.Lerp(previousPosition, Model.position, t),
                 Quaternion.Euler(0, Mathf.LerpAngle(previousYaw, Model.yaw, t), 0));
             float requestedLean = -Mathf.Atan2(Model.lateralAcceleration, 9.81f) * Mathf.Rad2Deg;

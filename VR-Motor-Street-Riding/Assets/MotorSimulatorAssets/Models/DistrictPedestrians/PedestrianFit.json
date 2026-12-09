@@ -1,0 +1,52 @@
+{
+  "models": [
+    {
+      "height": 1.78,
+      "pace": 1.0267746448516846,
+      "age": "adult",
+      "model": "Office"
+    },
+    {
+      "height": 1.65,
+      "pace": 1.0002839751541615,
+      "age": "adult",
+      "model": "Overshirt"
+    },
+    {
+      "height": 1.73,
+      "pace": 1.0267746448516846,
+      "age": "adult",
+      "model": "Commuter"
+    },
+    {
+      "height": 1.58,
+      "pace": 1.0002839751541615,
+      "age": "adult",
+      "model": "Errands"
+    },
+    {
+      "height": 1.66,
+      "pace": 0.8345308899879456,
+      "age": "older",
+      "model": "OlderMan"
+    },
+    {
+      "height": 1.53,
+      "pace": 0.8093399181962013,
+      "age": "older",
+      "model": "OlderWoman"
+    },
+    {
+      "height": 1.27,
+      "pace": 0.5894333962351084,
+      "age": "child",
+      "model": "School"
+    },
+    {
+      "height": 1.36,
+      "pace": 0.6076294183731079,
+      "age": "child",
+      "model": "Child"
+    }
+  ]
+}
