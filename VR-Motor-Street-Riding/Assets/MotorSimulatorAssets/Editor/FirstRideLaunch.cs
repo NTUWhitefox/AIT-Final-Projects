@@ -1,6 +1,5 @@
 using System;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR.Management;
@@ -42,25 +41,10 @@ namespace AIT.Riding.Editor
 
         public static void PlayCurrentScene(RideDisplayMode mode)
         {
-            if (!HasRideScene()) RideScenes.OpenFirstRide();
+            if (!HasRideScene()) RideScenes.OpenDistrictRide();
             if (!HasRideScene()) return;
-            if (mode == RideDisplayMode.Desktop) RefreshNavigationDistrict();
             Prepare(mode);
             EditorApplication.isPlaying = true;
-        }
-
-        static void RefreshNavigationDistrict()
-        {
-            var scene = SceneManager.GetActiveScene();
-            if (scene.path != RideScenes.NavigationDistrictPath || scene.isDirty || SceneManager.sceneCount != 1) return;
-            foreach (var root in scene.GetRootGameObjects())
-            {
-                var ride = root.GetComponentInChildren<RideTestSession>(true);
-                if (!ride) continue;
-                // The scene may already have been open when the generated map was imported.
-                if (!ride.districtMap || !ride.districtMap.mapTexture) EditorSceneManager.OpenScene(scene.path);
-                return;
-            }
         }
 
         static void Changed(PlayModeStateChange state)

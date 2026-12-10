@@ -11,7 +11,7 @@ namespace AIT.Riding.Editor
     [InitializeOnLoad]
     internal static class DistrictRidePreview
     {
-        internal const string ScenePath = "Assets/Scenes/DistrictRide.unity";
+        internal const string ScenePath = RideScenes.DistrictRidePath;
         const string ReturnKey = "AIT.DistrictEditor.ReturnScene";
         static Process process;
         static RideDisplayMode display;

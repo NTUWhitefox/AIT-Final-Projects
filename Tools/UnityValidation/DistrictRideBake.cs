@@ -14,7 +14,8 @@ using Object = UnityEngine.Object;
 
 public static class DistrictRideBake
 {
-    public const string RideScene = "Assets/Scenes/DistrictRide.unity";
+    public const string RideScene = RideScenes.DistrictRidePath;
+    const string Templates = "Assets/MotorSimulatorAssets/DistrictTemplates";
     const string Output = "Assets/MotorSimulatorAssets/DistrictRideGenerated";
     const string Report = "Personal/DistrictAuthoring/build-result.txt";
 
@@ -81,9 +82,7 @@ public static class DistrictRideBake
             centreline = (approach?.atStart == true ? selected.sections.Reverse() : selected.sections)
                 .Select(section => World(section.point)).ToArray()
         } };
-        var template = EditorSceneManager.OpenScene(RideScenes.KoboTrafficPath, OpenSceneMode.Additive);
-        var original = template.GetRootGameObjects().Select(root => root.GetComponent<RideTestSession>()).Single(ride => ride);
-        var ride = Object.Instantiate(original.gameObject);
+        var ride = Object.Instantiate(Template<RideTestSession>("RideRig").gameObject);
         ride.name = "Ride rig";
         SceneManager.MoveGameObjectToScene(ride, scene);
         var session = ride.GetComponent<RideTestSession>();
@@ -102,12 +101,11 @@ public static class DistrictRideBake
             data.movements = junction.movements.Select(BakeMovement).ToArray();
         }
         var obstacles = BuildBuildings(roadRoot.transform, buildings);
-        var navigation = DistrictTrafficBake.Build(roadRoot.transform, template, session, layout, signalLayouts,
+        var navigation = DistrictTrafficBake.Build(roadRoot.transform, session, layout, signalLayouts,
             unsignalizedLayouts, network, obstacles, out var parking);
-        DistrictWalkBake.Build(roadRoot.transform, template, session, roadRoot.GetComponentInChildren<DistrictTrafficFlow>(),
+        DistrictWalkBake.Build(roadRoot.transform, session, roadRoot.GetComponentInChildren<DistrictTrafficFlow>(),
             layout, paving, obstacles, parking, File.GetLastWriteTimeUtc(authoring.path).Ticks, signalLayouts);
         DistrictNavigationBake.Build(roadRoot, session, layout, buildings, navigation, Output);
-        EditorSceneManager.CloseScene(template, true);
         EditorSceneManager.CloseScene(authoring, true);
         SceneManager.SetActiveScene(scene);
         AssetDatabase.SaveAssets();
@@ -124,6 +122,15 @@ public static class DistrictRideBake
         }
 
         void Boundary(Vector2 a, Vector2 b) { boundary.Add(World(a)); boundary.Add(World(b)); }
+    }
+
+    internal static T Template<T>(string name) where T : Component
+    {
+        string path = $"{Templates}/{name}.prefab";
+        var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        if (!asset || !asset.TryGetComponent<T>(out var component))
+            throw new InvalidOperationException($"缺少街區範本 {path}（{typeof(T).Name}）。");
+        return component;
     }
 
     internal static (DistrictGeometry.Road road, Vector2 point, Vector2 forward) StartPose(DistrictGeometry layout,

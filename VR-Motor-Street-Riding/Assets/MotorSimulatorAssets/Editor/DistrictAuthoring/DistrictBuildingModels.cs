@@ -8,9 +8,9 @@ namespace AIT.Riding.Editor
 {
     internal sealed class DistrictBuildingModel
     {
-        const string LocalAssets = "Assets/MotorSimulatorAssets/BuildingComparisonLocal/";
+        const string LocalAssets = "Assets/MotorSimulatorAssets/DistrictAssets/";
         const string Kobo = LocalAssets + "Prefabs/Kobo/";
-        const string Apartments = LocalAssets + "NavigationDistrict/";
+        const string Apartments = LocalAssets + "Buildings/";
         const string Site = "Assets/MotorSimulatorAssets/Models/ConstructionSite/";
         const string Vehicles = "Assets/MotorSimulatorAssets/Models/ParkedVehicles/";
         const string Plants = "Assets/MotorSimulatorAssets/Models/DistrictPlants/";

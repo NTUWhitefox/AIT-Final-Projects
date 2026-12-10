@@ -11,7 +11,7 @@ using Object = UnityEngine.Object;
 public static class ParkedVehicleBuilder
 {
     const string Output = "Assets/MotorSimulatorAssets/Models/ParkedVehicles";
-    const string Reference = "Assets/MotorSimulatorAssets/BuildingComparisonLocal/TrafficPreview/Models/";
+    const string Reference = "Assets/MotorSimulatorAssets/DistrictAssets/Traffic/Models/";
     enum Finish { Paint, Cargo, Glass, Tyre, Trim, Metal, Lens, Tail, Amber, Seat }
     static readonly string[] Colour = { "", "", "#364B59", "#25272A", "#373E40", "#889496", "#E9E5D1", "#A84F45", "#C8954F", "#524C45" };
     static readonly Dictionary<Finish, Material> common = new();

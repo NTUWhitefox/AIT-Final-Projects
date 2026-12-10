@@ -6,7 +6,6 @@ using AIT.Riding;
 using AIT.Riding.Authoring;
 using AIT.Riding.Editor;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -32,22 +31,14 @@ internal static class DistrictNavigationBake
                 {
                     position = World(section.point), yaw = Quaternion.LookRotation(World(section.forward)).eulerAngles.y
                 }).Where(point => session.roadNetwork.IsDrivable(point.position, .65f)).ToArray();
-        if (graph.stops.Length < 2) return;
-
-        var trial = session.gameObject.AddComponent<RideNavigationTrial>();
-        trial.graph = graph;
-        var presentation = session.GetComponent<RidePresentation>();
-        // The published original cockpit already contains both size-checked phone mounts.
-        var template = EditorSceneManager.OpenScene(RideScenes.NavigationDistrictPath, OpenSceneMode.Additive);
-        try
+        var trial = session.GetComponent<RideNavigationTrial>();
+        if (graph.stops.Length >= 2) trial.graph = graph;
+        else
         {
-            var source = template.GetRootGameObjects().Select(root => root.GetComponent<RideNavigationTrial>()).Single(value => value);
-            trial.leftPhone = Object.Instantiate(source.leftPhone, presentation.handlebars, false);
-            trial.rightPhone = Object.Instantiate(source.rightPhone, presentation.handlebars, false);
-            trial.leftPhone.name = source.leftPhone.name;
-            trial.rightPhone.name = source.rightPhone.name;
+            Object.DestroyImmediate(trial.leftPhone.gameObject);
+            Object.DestroyImmediate(trial.rightPhone.gameObject);
+            Object.DestroyImmediate(trial);
         }
-        finally { EditorSceneManager.CloseScene(template, true); }
     }
 
     static Vector3[] LaneSegments(DistrictGeometry geometry)

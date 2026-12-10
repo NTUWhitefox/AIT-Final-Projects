@@ -11,7 +11,7 @@ using Object = UnityEngine.Object;
 internal static class DistrictPedestrianLooks
 {
     const string Models = "Assets/MotorSimulatorAssets/Models/DistrictPedestrians";
-    const string Kobo = "Assets/MotorSimulatorAssets/BuildingComparisonLocal/TrafficPreview/Pedestrians";
+    const string Kobo = "Assets/MotorSimulatorAssets/DistrictAssets/Traffic/Pedestrians";
     const string Generated = "Assets/MotorSimulatorAssets/DistrictRideGenerated";
     const string Materials = Generated + "/Pedestrian Materials";
 

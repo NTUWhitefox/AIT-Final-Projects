@@ -6,7 +6,6 @@ using AIT.Riding;
 using AIT.Riding.Authoring;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 internal static class DistrictTrafficBake
@@ -91,15 +90,13 @@ internal static class DistrictTrafficBake
     static readonly Driver SlowDriver = new("Slow", .54f, 0, .98f, 2.65f, .76f, .95f);
     static readonly Driver QuickDriver = new("Quick start", 1.25f, 1.65f, .63f, 1.12f, .38f, 2.75f);
 
-    internal static RideNavigationGraph Build(Transform parent, Scene templates, RideTestSession session, DistrictGeometry geometry,
+    internal static RideNavigationGraph Build(Transform parent, RideTestSession session, DistrictGeometry geometry,
         DistrictSignalLayout[] signals, DistrictSignalLayout[] priority, CityRoadNetwork network,
         IReadOnlyList<DistrictPlacedObstacle> obstacles, out Dictionary<string, List<string>> parking)
     {
-        var models = templates.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<CityTrafficVehicle>())
-            .ToDictionary(model => model.name);
-        var scooter = models["Scooter with rider"];
-        var sedan = models["Sedan"];
-        var suv = models["SUV"];
+        var scooter = DistrictRideBake.Template<CityTrafficVehicle>("Scooter");
+        var sedan = DistrictRideBake.Template<CityTrafficVehicle>("Sedan");
+        var suv = DistrictRideBake.Template<CityTrafficVehicle>("SUV");
         var bikeBody = new Body(scooter);
         var carBody = new Body(suv);
         var pavement = new Pavement(network.authoredRoadAreas, obstacles);

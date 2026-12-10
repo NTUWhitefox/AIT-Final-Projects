@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-25",
+  "blender": "D:\\GameMakingTools\\blender-4.5.16-windows-x64\\blender-4.5.16-windows-x64\\blender.exe",
+  "importer_commit": "37ad42098d2b8b16b88695a9d7d117f33b57c4f3",
+  "archives": [
+    {
+      "name": "lowpolyjapanesetownbuildings_fbx_v122.zip",
+      "sha256": "31808f8d3bd2bfee17f6b196391bbf5f10718cef127c6868bd7330721ffe6d1a"
+    }
+  ],
+  "kobo_url": "https://www.fab.com/listings/72f9e3a7-9519-4494-86db-359b56635b52",
+  "kobo_license": "Fab Standard per bundled README; raw/modified asset files may not be put in public repositories",
+  "scope": "Kobo building models and materials used by the district editor and ride scene."
+}

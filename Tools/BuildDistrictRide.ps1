@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $project = Join-Path (Split-Path -Parent $PSScriptRoot) "VR-Motor-Street-Riding"
-$clone = Join-Path $project "Personal/RepairValidationProject"
+$clone = Join-Path $project "Library/DistrictBuild"
 $reports = Join-Path $project "Personal/DistrictAuthoring"
 $cloneReports = Join-Path $clone "Personal/DistrictAuthoring"
 $result = Join-Path $reports "build-result.txt"
@@ -18,8 +18,20 @@ $log = Join-Path $reports "unity-build.log"
 New-Item -ItemType Directory -Path $reports, $cloneReports -Force | Out-Null
 $lock = $null
 
-function Copy-ProjectDirectory([string]$Source, [string]$Destination) {
-    & robocopy.exe $Source $Destination /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+function Copy-ProjectDirectory([string]$Source, [string]$Destination, [switch]$MirrorInputs) {
+    $mode = "/E"
+    if ($MirrorInputs) {
+        $cache = Get-Item -LiteralPath $clone
+        $target = [IO.Path]::GetFullPath($Destination)
+        if ([IO.Path]::GetDirectoryName($target) -ne $cache.FullName -or
+            ($cache.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ($cache.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ((Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target).Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Cannot synchronize inputs outside the district build cache."
+        }
+        $mode = "/MIR"
+    }
+    & robocopy.exe $Source $Destination $mode /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Could not stage $Source (robocopy $LASTEXITCODE)." }
 }
 
@@ -29,7 +41,7 @@ try {
         throw "Save the district in the editor before generating a test ride."
     }
     foreach ($directory in "Assets", "Packages", "ProjectSettings") {
-        Copy-ProjectDirectory (Join-Path $project $directory) (Join-Path $clone $directory)
+        Copy-ProjectDirectory (Join-Path $project $directory) (Join-Path $clone $directory) -MirrorInputs
     }
     $editor = Join-Path $clone "Assets/Editor"
     New-Item -ItemType Directory -Path $editor -Force | Out-Null

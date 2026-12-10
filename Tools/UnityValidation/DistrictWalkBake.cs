@@ -6,14 +6,13 @@ using AIT.Riding;
 using AIT.Riding.Authoring;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 internal static class DistrictWalkBake
 {
     const int Population = 38;
 
-    internal static void Build(Transform parent, Scene template, RideTestSession session, DistrictTrafficFlow traffic,
+    internal static void Build(Transform parent, RideTestSession session, DistrictTrafficFlow traffic,
         DistrictGeometry layout, List<DistrictPavement.Layer> paving, IReadOnlyList<DistrictPlacedObstacle> obstacles,
         Dictionary<string, List<string>> parking, long sourceTicks, DistrictSignalLayout[] signals)
     {
@@ -38,9 +37,6 @@ internal static class DistrictWalkBake
         flow.traffic = traffic;
         flow.map = map;
         if (traffic) traffic.walking = flow;
-        var sources = template.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<CityPedestrian>())
-            .Where(ped => ped.animationPlayer && ped.walkClip && ped.idleClip).ToArray();
-        if (sources.Length == 0) throw new InvalidOperationException("找不到已綁定步行動畫的街景行人。");
         var random = new System.Random(91653);
         var anchors = Anchors(layout, map).OrderBy(_ => random.Next()).ToArray();
         Vector3 rider = session.vehicleRoot.position;
@@ -63,21 +59,16 @@ internal static class DistrictWalkBake
             homeCounts[district] = homeCounts.GetValueOrDefault(district) + 1;
             foreach (var area in RouteAreas(route))
                 routeCounts[area] = routeCounts.GetValueOrDefault(area) + 1;
-            var prefab = sources[actors.Count % sources.Length];
-            var clone = Object.Instantiate(prefab.gameObject, flow.transform).GetComponent<CityPedestrian>();
-            clone.name = $"行人 {actors.Count + 1:00}";
-            clone.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.ProjectOnPlane(route[1] - start, Vector3.up)));
+            var body = new GameObject($"行人 {actors.Count + 1:00}").AddComponent<CapsuleCollider>().transform;
+            body.SetParent(flow.transform, false);
+            body.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.ProjectOnPlane(route[1] - start, Vector3.up)));
             var visual = new GameObject("Walking visual").transform;
-            visual.SetParent(clone.transform, false);
-            for (int i = clone.transform.childCount - 2; i >= 0; i--)
-                clone.transform.GetChild(i).SetParent(visual, false);
+            visual.SetParent(body, false);
             actors.Add(new DistrictPedestrianFlow.Walker
             {
-                body = clone.transform, visual = visual, animation = clone.animationPlayer, walk = clone.walkClip,
-                idle = clone.idleClip, referenceSpeed = clone.walkReferenceSpeed,
+                body = body, visual = visual,
                 speed = 1.02f + .39f * (float)random.NextDouble(), route = route
             });
-            Object.DestroyImmediate(clone);
         }
         flow.walkers = actors.ToArray();
         var appearances = DistrictPedestrianLooks.Apply(flow.walkers);
