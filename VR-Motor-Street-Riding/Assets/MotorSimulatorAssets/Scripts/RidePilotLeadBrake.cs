@@ -101,6 +101,7 @@ namespace AIT.Riding
                 nextCheck = elapsed + (turnLead != null && turnLead.HasCandidate ? Time.fixedDeltaTime * .9 : .08);
                 lastSearch = TryStart(elapsed, allowTraffic);
                 searches[(int)lastSearch]++;
+                TraceLead(elapsed);
                 return;
             }
 
@@ -127,6 +128,24 @@ namespace AIT.Riding
                 ride.Emit("hazard_lead_release", FormattableString.Invariant($"{Fields(elapsed)};lead_mps={lead.Speed:F2}"));
             }
             if (elapsed - began >= ObservationTime) End(elapsed, "complete");
+        }
+
+        double nextLeadTrace;
+        // While a staged lead is ahead, log how the rider sits behind it twice a second, so a ride
+        // that never triggers shows whether the rider was off the corridor, too far or too fast.
+        void TraceLead(double elapsed)
+        {
+            var lead = turnLead?.Actor;
+            if (!lead || !turnLead.HasCandidate || elapsed < nextLeadTrace) return;
+            nextLeadTrace = elapsed + .5;
+            var box = lead.GetComponent<BoxCollider>();
+            if (!box) return;
+            var forward = lead.transform.forward;
+            float gap = RearGap(box, forward);
+            if (gap > 45 || gap < -10) return;
+            float lateral = Vector3.Dot(box.transform.position - ride.Model.position, CityRoadNetwork.Right(forward));
+            ride.Emit("lead_trace", FormattableString.Invariant(
+                $"actor={lead.name};result={lastSearch};gap_m={gap:F1};lateral_m={lateral:F2};corridor_m={ApproachWidth(box) + .2f:F2};rider_mps={ride.Model.speed:F1};lead_mps={lead.Speed:F1};heading_dot={Vector3.Dot(Quaternion.Euler(0, ride.Model.yaw, 0) * Vector3.forward, forward):F2};brake={ride.CurrentInput.brake:F2}"));
         }
 
         SearchResult TryStart(double elapsed, bool allowTraffic)

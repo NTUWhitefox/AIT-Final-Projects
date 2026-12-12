@@ -19,7 +19,7 @@ public static class DistrictPilotRideReplay
     const string Report = "Personal/DistrictAuthoring/pilot-integrated-replay.txt";
     const BindingFlags B = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     static double deadline;
-    static readonly string[] Tracked = { "study_pilot_start", "study_rider_dynamics", "hazard_schedule", "lead_opportunity_reserved", "hazard_lead_staged", "hazard_staged_lead_release", "hazard_onset", "hazard_practice_onset", "blind_spot_contact", "hazard_lead_release", "hazard_end", "hazard_search_summary", "hazard_turn_lead_summary", "feed_trace", "study_pilot_end", "navigation_replan", "navigation_leg", "navigation_leg_arrived" };
+    static readonly string[] Tracked = { "study_pilot_start", "study_rider_dynamics", "hazard_schedule", "lead_opportunity_reserved", "hazard_lead_staged", "hazard_staged_lead_release", "hazard_onset", "hazard_practice_onset", "blind_spot_contact", "hazard_lead_release", "hazard_end", "hazard_search_summary", "hazard_turn_lead_summary", "feed_trace", "lead_trace", "traffic_stall", "study_pilot_end", "navigation_replan", "navigation_leg", "navigation_leg_arrived" };
     static readonly string[] CurbTracked = { "curb_candidate", "curb_indicator", "curb_departure_start", "curb_departure_normalized", "curb_candidate_cancelled",
         "curb_departure_interrupted", "curb_returned_to_parking", "curb_pedestrian_wait", "curb_merge_wait", "curb_merge_joined", "curb_summary", "curb_search_summary", "hazard_lane_entry", "hazard_brake" };
     static readonly string[] MixedTracked = { "mixed_hazard_schedule", "corner_departure", "corner_cancelled", "corner_close_pass", "corner_walker_continued", "corner_summary" };

@@ -22,6 +22,8 @@ namespace AIT.Riding
         CityTrafficVehicle[] allVehicles;
         readonly List<float> openingGaps = new();
         readonly List<Footprint> obstacles = new();
+        // What the last ClearDistance sweep ran into, for the stall diagnostic.
+        internal string LastBlocker { get; private set; } = "none";
         readonly List<Footprint> nearby = new();
         readonly Dictionary<(CityTrafficTurn entering, CityTrafficTurn clearing), (float entry, float exit)> conflictStations = new();
         readonly Dictionary<CityTrafficTurn, (float station, Footprint box)[]> reservationPaths = new();
@@ -181,6 +183,7 @@ namespace AIT.Riding
             CityTrafficTurn following = null, Footprint? outbound = null)
         {
             blocker = null;
+            LastBlocker = "none";
             if (obstacles.Count == 0) return length;
             var body = bodies[vehicle];
             vehicle.Sample(start, out var origin, out _, out _);
@@ -233,8 +236,20 @@ namespace AIT.Riding
                         }
                         if (!float.IsNaN(openingGaps[k])) continue;
                     }
+                    else if (obstacle.vehicle && (i == 0 || !float.IsNaN(openingGaps[k])))
+                    {
+                        // Two vehicles already inside each other's margin (a scooter that merged back onto
+                        // a slowed lead, or a car nosed up to the one ahead) would otherwise block each
+                        // other for good. The one that moves apart may go while the gap does not shrink.
+                        var car = SampleFootprint(vehicle, body, start + distance, 0);
+                        float gap = car.Gap(obstacle);
+                        bool entangled = i == 0 ? start == vehicle.Progress && overlaps : gap >= openingGaps[k] - .0001f;
+                        openingGaps[k] = entangled ? gap : float.NaN;
+                        if (entangled) continue;
+                    }
                     if (!overlaps) continue;
                     blocked = true;
+                    if (LastBlocker == "none") LastBlocker = obstacle.rider ? "rider" : obstacle.walker != null ? "walker" : obstacle.vehicle ? obstacle.vehicle.name : "other";
                     blocker ??= obstacle.walker;
                     if (blocker != null) break;
                 }

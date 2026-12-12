@@ -59,6 +59,7 @@ namespace AIT.Riding
         internal string Status => actor ? allowBrake ? "觀察前方安排的車" : "前方有一般前車" : "等待可安排前車的路段";
         internal int PlacedCount => staged.Count;
         internal bool HasCandidate => actor && CanBrake(actor);
+        internal CityTrafficVehicle Actor => actor;
         internal string Summary => $"turns_considered={turnsConsidered};staged={PlacedCount};side_street_feeds={feeds};visible_or_near_sites={hiddenSites};occupied_sites={blockedSites};unavailable_sites={unmatchedSites}" +
             string.Concat(feedMisses.Select(pair => $";{pair.Key}={pair.Value}"));
 

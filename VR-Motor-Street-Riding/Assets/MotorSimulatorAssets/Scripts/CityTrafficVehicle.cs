@@ -68,6 +68,11 @@ namespace AIT.Riding
         float reservedStop;
         float trafficRoom;
         internal float TravelRoom => trafficRoom;
+        internal float StallStreetSpeed { get { var turn = NextTurn(Progress, out _, out _); return turn?.streetSpeed ?? -1; } }
+        int fixedUpdates, drives;
+        internal string StallStudyState => FormattableString.Invariant($"cruise={(HasStudyCruise ? studyCruiseSpeed.ToString("F1") : "-")},brake={(float.IsPositiveInfinity(studyBrakeSpeed) ? "-" : studyBrakeSpeed.ToString("F1"))},curb={curbMerge != null},overtaking={StudyOvertaking},pass={studyPassOffset:F1},fu={fixedUpdates},drv={drives},prog={Progress:F1},active={isActiveAndEnabled}");
+        internal float PastStopLine => reservedTurn == null ? float.NaN : Progress - reservedStop;
+        internal string StallBlocker => districtFlow ? districtFlow.LastBlocker : "-";
         internal bool AdvancingThrough(CityTrafficTurn turn)
         {
             if (reservedTurn == null || Progress <= reservedStop + .55f || Speed <= 1.1f) return false;
@@ -451,6 +456,10 @@ namespace AIT.Riding
         {
             StudyOvertaking = false;
             ClearStudyCruise();
+            // An abandoned pass must not leave the scooter parked on the passing line: a stopped
+            // overtaker facing oncoming traffic there blocks the road both ways until the pass range
+            // is driven out, which a stopped scooter never does. Pull back onto its own lane instead.
+            studyPassTargetOffset = 0;
         }
 
         internal void ApplyStudyBrake(float targetSpeed)
@@ -463,18 +472,55 @@ namespace AIT.Riding
         internal static float RampStudyBrake(float rate, float dt) => Mathf.MoveTowards(rate, 5, 12 * dt);
         void FixedUpdate()
         {
+            fixedUpdates++;
             if (distances == null || curbMerge != null && !curbMerge.Joined) return;
             previousPosition = transform.position;
             previousRotation = transform.rotation;
             if (session && !session.Running) return;
             if ((reserved || reservedSignal) && Progress > releaseAt) ReleaseReservation();
-            if (studyPassOffset != 0 && studyPassTargetOffset != 0 && studyPassOffset != studyPassTargetOffset)
+            if (studyPassOffset != 0 && studyPassOffset != studyPassTargetOffset)
                 studyPassOffset = Mathf.MoveTowards(studyPassOffset, studyPassTargetOffset, 1.8f * Time.fixedDeltaTime);
             var turn = NextTurn(Mathf.Max(Progress, studyClearedJunctionUntil), out float lap, out int index);
             float usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
             trafficRoom = usable;
             Drive(turn, lap, index, usable);
+            NoteStall(turn, lap, usable);
+            drives++;
             if (studyPassOffset != 0 && !StudyPassActive) studyPassOffset = 0;
+        }
+
+        float stalledSeconds, nextStallReport = 6;
+        string signalDecision = "-";
+        // A vehicle held at a standstill for 6 s reports what holds it, every 6 s, so a car that sits
+        // at a green light or an empty yield line can be traced to the check that stops it.
+        void NoteStall(CityTrafficTurn turn, float lap, float usable)
+        {
+            if (!districtFlow || !session || Speed > .15f || usable > 1.5f) { stalledSeconds = 0; nextStallReport = 6; return; }
+            stalledSeconds += Time.fixedDeltaTime;
+            if (stalledSeconds < nextStallReport) return;
+            nextStallReport += 6;
+            float free = districtFlow.FreeDistance(this);
+            string blocker = districtFlow.LastBlocker;
+            float stop = lap + turn.stop - Progress;
+            string kind = turn.signal ? "signal" : turn.junction && Progress <= lap + turn.clear ? "yield" : "none";
+            string colour = turn.signal ? turn.signal.ReadSignal(turn.signalApproach).ToString() : "-";
+            // Waiting at a red light or queued behind the rider is ordinary; only the rest is logged.
+            if (colour == "Red" || colour == "Amber") { stalledSeconds = 0; nextStallReport = 6; return; }
+            if (blocker == "rider") return;
+            bool holds = turn.signal ? reservedSignal == turn.signal && reservedTurn == turn : reserved == turn.junction && reservedTurn == turn;
+            bool passage = kind != "none" && districtFlow.PassageClear(this, lap + turn.clear, turn);
+            string entry = turn.signal ? turn.signal.TrafficEntryAllowed(turn, this, false, false).ToString() : "-";
+            string passBlocker = districtFlow.LastBlocker;
+            string other = "-";
+            if (fleet != null) foreach (var car in fleet)
+                if (car && car.name == blocker)
+                {
+                    var rel = car.transform.position - transform.position;
+                    other = FormattableString.Invariant($"yaw={car.transform.eulerAngles.y:F0},ahead={Vector3.Dot(rel, transform.forward):F2},side={Vector3.Dot(rel, transform.right):F2},v={car.Speed:F1},{car.StallStudyState}");
+                    break;
+                }
+            session.Emit("traffic_stall", FormattableString.Invariant(
+                $"actor={name};stalled_s={stalledSeconds:F0};x_m={transform.position.x:F1};z_m={transform.position.z:F1};usable_m={usable:F2};free_m={free:F2};blocker={blocker};stop_m={stop:F1};kind={kind};colour={colour};holds={holds};passage={passage};passage_blocker={passBlocker};entry={entry};entry_why={(turn.signal ? turn.signal.EntryDenialReason(turn, this) : "-")};yaw={transform.eulerAngles.y:F0};other={other};decision={signalDecision};yield_why={(kind == "yield" ? (turn.junction.BlockingVehicle(this, turn, turn.phaseA) is { } blockingCar ? blockingCar.name + "," + blockingCar.StallStudyState : turn.junction.PedestrianClearance ? "pedestrians" : "none") : "-")};self={StallStudyState};study={HasStudyCruise}"));
         }
 
         internal void MoveFromParking(Vector3 point, Quaternion rotation, float speed, int indicator)
@@ -557,18 +603,20 @@ namespace AIT.Riding
         {
             float ahead = stop - Progress;
             bool holds = reservedSignal == turn.signal && reservedTurn == turn;
-            if (holds && ahead < -.005f) return usable;
+            if (holds && ahead < -.005f) { signalDecision = "past_line"; return usable; }
             var colour = turn.signal.ReadSignal(turn.signalApproach);
             float amberLeft = colour == PreviewSignalColour.Amber ? turn.signal.AmberRemaining(turn.signalApproach) : 0;
             bool continueOnYellow = ContinuesOnYellow(ahead, Speed, amberLeft, yellowCommitSeconds);
             bool mayEnter = colour == PreviewSignalColour.Green || continueOnYellow;
             // Plan the yield from a normal braking distance. Acquire a reservation only near the line.
             float approachDistance = Speed * Speed / (2 * braking) + Speed * followingTime + 2.5f;
-            if (mayEnter && ahead > approachDistance) return usable;
+            if (mayEnter && ahead > approachDistance) { signalDecision = "far"; return usable; }
             float room = Mathf.Max(0, ahead);
             bool reserve = ahead <= Mathf.Max(.55f, Speed * .18f);
-            if (mayEnter && usable > room + .12f && districtFlow.PassageClear(this, lap + turn.clear, turn) &&
-                turn.signal.TrafficEntryAllowed(turn, this, continueOnYellow, reserve))
+            bool roomOk = usable > room + .12f, passageOk = roomOk && districtFlow.PassageClear(this, lap + turn.clear, turn);
+            bool entryOk = passageOk && turn.signal.TrafficEntryAllowed(turn, this, continueOnYellow, reserve);
+            signalDecision = FormattableString.Invariant($"enter={mayEnter},room={roomOk},passage={passageOk},entry={entryOk},reserve={reserve},usable={usable:F2}");
+            if (mayEnter && entryOk)
             {
                 if (!reserve) return usable;
                 reservedSignal = turn.signal;

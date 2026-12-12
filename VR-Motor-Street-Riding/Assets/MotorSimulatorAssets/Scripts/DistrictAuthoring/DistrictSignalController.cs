@@ -237,6 +237,38 @@ namespace AIT.Riding.Authoring
             return true;
         }
 
+        // Why TrafficEntryAllowed says no, for the stall diagnostic. Mirrors its checks in order.
+        internal string EntryDenialReason(CityTrafficTurn turn, CityTrafficVehicle vehicle)
+        {
+            if (string.IsNullOrEmpty(turn.signalStream)) return "legacy";
+            if (occupant) return "occupant:" + occupant.name;
+            if (!TryGetApproach(turn.signalApproach, out var approach)) return "no_approach";
+            if (string.IsNullOrEmpty(approach.stopId)) return "no_stop";
+            if (!PermitsEntry(approach.group, false)) return "not_green";
+            Movement movement = null;
+            if (movements.Length > 0 && (!TryGetMovement(turn.signalMovement, out movement) || movement.entry != approach.id)) return "movement";
+            foreach (var reservation in reservations)
+            {
+                if (!reservation.vehicle) continue;
+                if (reservation.vehicle == vehicle) return reservation.trafficTurn == turn ? "own_ok" : "own_other_turn";
+                if (reservation.trafficTurn == null) return "untyped_reservation:" + reservation.vehicle.name;
+                if (reservation.trafficTurn.signalStream == turn.signalStream)
+                {
+                    if (reservation.vehicle is not CityTrafficVehicle leader) return "stream_holder_not_vehicle:" + reservation.vehicle.name;
+                    if (!leader.CanFollowThroughSignal(turn)) return "leader_not_following:" + leader.name;
+                    continue;
+                }
+                bool conflicts = Array.IndexOf(turn.signalConflicts, reservation.trafficTurn.signalStream) >= 0 ||
+                    movement != null && reservation.movement != null && Array.IndexOf(movement.conflicts, reservation.movement.id) >= 0;
+                if (conflicts && (reservation.vehicle is not CityTrafficVehicle clearing || !clearing.CanClearSignalConflict(vehicle, turn)))
+                    return reservation.vehicle is CityTrafficVehicle holder
+                        ? FormattableString.Invariant($"conflict:{holder.name}@{holder.PastStopLine:F1}m,v={holder.Speed:F1},room={holder.TravelRoom:F1},bend={holder.StudyOvertakePaceLimit(holder.Progress, 20):F1},street={holder.StallStreetSpeed:F1},{holder.StallStudyState}")
+                        : "conflict:" + reservation.vehicle.name;
+            }
+            if (CrossingBlocks(turn.signalApproach, turn.signalExit ?? movement?.exit)) return "crosswalk";
+            return "allowed";
+        }
+
         bool PermitsEntry(DistrictSignalGroup group, bool allowAmber)
         {
             var colour = ReadSignal(group);
