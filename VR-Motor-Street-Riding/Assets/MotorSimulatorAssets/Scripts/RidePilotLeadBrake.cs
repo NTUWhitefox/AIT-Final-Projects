@@ -358,7 +358,7 @@ namespace AIT.Riding
                     lightClosure = Mathf.Max(lightClosure, lightDistance - leadDistance);
             }
             return turnLead == null ? (Mathf.Max(2.2f, hardClosure + .45f), lightClosure - .45f)
-                : (Mathf.Max(1.8f, hardClosure + (mixedTrial ? 2f : .3f)), lightClosure - .2f);
+                : (Mathf.Max(1.8f, hardClosure + (mixedTrial ? 3.5f : .3f)), lightClosure - .2f);
         }
 
         float RollingSpeed(float startingSpeed) => Mathf.Max(turnLead == null ? MinimumLeadRollingSpeed : 1.5f, startingSpeed * .4f);
