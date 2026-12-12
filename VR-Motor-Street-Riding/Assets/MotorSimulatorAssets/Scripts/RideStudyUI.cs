@@ -48,7 +48,7 @@ namespace AIT.Riding
             ("側後警示", "系統會安排一台機車從後方超車；看後照鏡確認，被超車那一側的把手會震。體驗一次。", "等後方超車"),
             ("試乘完成", "試乘結束。按 Esc 開面板，選「結束試乘，進入正式實驗」。", "試乘完成，請開面板"),
         };
-        static readonly string[] ComfortNames = { "穩定地平線", "車身直立", "減少鏡頭傾斜" };
+        static readonly string[] ComfortNames = { "車身傾斜，畫面保持水平", "車身和畫面都不傾斜", "車身傾斜，畫面跟著小幅傾斜" };
         static readonly string[] InputNames = { "VR 控制器", "遊戲手把", "鍵盤", "外接把手（Pico）" };
 
         sealed class Row
@@ -364,7 +364,7 @@ namespace AIT.Riding
                 Page.SetNavigation => "設定 · 導航與手機",
                 Page.SetHaptics => "設定 · 震動提示",
                 Page.SetHapticTest => "設定 · 震動測試",
-                Page.SetView => "設定 · 畫面與舒適",
+                Page.SetView => "設定 · 畫面與暈眩",
                 Page.SetDrive => "設定 · 速度與操控",
                 Page.SetTraffic => "設定 · 車流與事件",
                 Page.SetProfile => "設定 · 存檔",
@@ -430,7 +430,7 @@ namespace AIT.Riding
                     AddRow(() => "再震一次：右後方", activate: () => Demo(RideHapticCue.BlindSpotRight));
                     break;
             }
-            AddRow(() => "── 舒適度與鏡頭（改完選「繼續騎行」，問受試者感覺）──");
+            AddRow(() => "── 視角與暈眩（改完選「繼續騎行」，問受試者感覺）──");
             ComfortRows();
             AddRow(() => "設定（其他項目）", activate: () => ChangePage(Page.Settings));
             AddRow(() => "結束試乘，進入正式實驗", activate: EndPractice);
@@ -441,14 +441,14 @@ namespace AIT.Riding
             var settings = session.Settings;
             AddRow(() => $"眼睛高度　{settings.seatedEyePosition.y:0.00} m", adjust: d => ChangeEye(1, d));
             AddRow(() => $"眼睛前後　{settings.seatedEyePosition.z:0.00} m", adjust: d => ChangeEye(2, d));
-            AddRow(() => $"舒適模式　{ComfortNames[(int)settings.comfortMode]}", adjust: d =>
+            AddRow(() => $"轉彎時的傾斜　{ComfortNames[(int)settings.comfortMode]}", adjust: d =>
             {
                 settings.comfortMode = (RideComfortMode)(((int)settings.comfortMode + d + 3) % 3);
                 session.Emit("comfort", settings.comfortMode.ToString());
             });
-            AddRow(() => $"身體傾斜上限　{settings.maximumBodyLeanDegrees:0}°", adjust: d =>
+            AddRow(() => $"轉彎時車身最多傾斜　{settings.maximumBodyLeanDegrees:0}°", adjust: d =>
                 settings.maximumBodyLeanDegrees = Mathf.Clamp(settings.maximumBodyLeanDegrees + 3 * d, 0, 30));
-            AddRow(() => $"騎乘時縮小周邊視野　{OnOff(settings.vignetteEnabled)}", adjust: d => settings.vignetteEnabled = !settings.vignetteEnabled);
+            AddRow(() => $"騎行時畫面周圍變暗（減少暈眩）　{OnOff(settings.vignetteEnabled)}", adjust: d => settings.vignetteEnabled = !settings.vignetteEnabled);
             AddRow(() => "重新置中（受試者坐正、看正前方時按）", activate: () => { session.Calibrate(); PositionPanel(); message = session.Status; Refresh(); });
         }
 
@@ -496,11 +496,11 @@ namespace AIT.Riding
             AddRow(() => "返回", activate: () => ChangePage(returnPage));
             AddRow(() => "把手　序列埠、油門煞車記錄、轉向中心與方向", activate: () => ChangePage(Page.SetHandlebar));
             AddRow(() => "導航與手機　車頭朝上、手機架左右", activate: () => ChangePage(Page.SetNavigation));
-            AddRow(() => "震動提示　開關、警示門檻、提示距離、後方區域", activate: () => ChangePage(Page.SetHaptics));
+            AddRow(() => "震動提示　開關、前方警示提早幾秒、路口前幾公尺、側後範圍", activate: () => ChangePage(Page.SetHaptics));
             AddRow(() => "震動測試　逐一試震、全部停止", activate: () => ChangePage(Page.SetHapticTest));
-            AddRow(() => "畫面與舒適　眼睛位置、置中、舒適模式、後照鏡", activate: () => ChangePage(Page.SetView));
-            AddRow(() => "速度與操控　速度上限、加速、煞車、轉角", activate: () => ChangePage(Page.SetDrive));
-            AddRow(() => "車流與事件　事件密度、背景車流", activate: () => ChangePage(Page.SetTraffic));
+            AddRow(() => "畫面與暈眩　眼睛位置、置中、轉彎傾斜、後照鏡", activate: () => ChangePage(Page.SetView));
+            AddRow(() => "速度與操控　速度上限、起步、煞車、低速轉向", activate: () => ChangePage(Page.SetDrive));
+            AddRow(() => "車流與事件　突發事件次數、路上車輛多寡", activate: () => ChangePage(Page.SetTraffic));
             AddRow(() => "存檔　儲存／載入整套設定", activate: () => ChangePage(Page.SetProfile));
             AddRow(() => $"改完設定請到「存檔」儲存。程式每次啟動會自動載入名為「{AutoProfile}」的設定檔。", lines: 2);
         }
@@ -523,13 +523,13 @@ namespace AIT.Riding
                 activate: () => settings.throttleVoltsReleased = CaptureVolts(true, settings.throttleVoltsFull));
             AddRow(() => $"記錄油門全開　目前 {settings.throttleVoltsFull:0.000} V（油門催到底時按 Enter）",
                 activate: () => settings.throttleVoltsFull = CaptureVolts(true, settings.throttleVoltsReleased));
-            AddRow(() => $"油門起始死區　{settings.throttleDeadbandVolts:0.000} V",
+            AddRow(() => $"油門忽略範圍　放開後 {settings.throttleDeadbandVolts:0.000} V 以內不算催油",
                 adjust: d => settings.throttleDeadbandVolts = Mathf.Clamp(Mathf.Round(settings.throttleDeadbandVolts * 200 + d) / 200, 0, .2f));
             AddRow(() => $"記錄煞車放開　目前 {settings.brakeVoltsReleased:0.000} V（放開煞車後按 Enter）",
                 activate: () => settings.brakeVoltsReleased = CaptureVolts(false, settings.brakeVoltsFull));
             AddRow(() => $"記錄煞車全握　目前 {settings.brakeVoltsFull:0.000} V（煞車握到底時按 Enter）",
                 activate: () => settings.brakeVoltsFull = CaptureVolts(false, settings.brakeVoltsReleased));
-            AddRow(() => $"煞車起始死區　{settings.brakeDeadbandVolts:0.000} V",
+            AddRow(() => $"煞車忽略範圍　放開後 {settings.brakeDeadbandVolts:0.000} V 以內不算煞車",
                 adjust: d => settings.brakeDeadbandVolts = Mathf.Clamp(Mathf.Round(settings.brakeDeadbandVolts * 200 + d) / 200, 0, .2f));
             AddRow(() => $"以目前把手位置為中心　目前 {settings.steeringCentreDegrees:0.0}°（把手擺正時按 Enter）", activate: () =>
             {
@@ -539,9 +539,9 @@ namespace AIT.Riding
                 Refresh();
             });
             AddRow(() => $"轉向方向　{(settings.steeringInverted ? "反向" : "正常")}", adjust: d => settings.steeringInverted = !settings.steeringInverted);
-            AddRow(() => $"轉向係數（車輪角／把手角）　×{settings.steeringGain:0.00}",
+            AddRow(() => $"轉向靈敏度　把手轉 1° 車輪轉 {settings.steeringGain:0.00}°",
                 adjust: d => settings.steeringGain = Mathf.Clamp(Mathf.Round(settings.steeringGain * 20 + d) / 20, .25f, 3));
-            AddRow(() => $"轉向中心死區　{settings.steeringDeadbandDegrees:0.0}°",
+            AddRow(() => $"轉向忽略範圍　把手在中心左右 {settings.steeringDeadbandDegrees:0.0}° 內不算轉",
                 adjust: d => settings.steeringDeadbandDegrees = Mathf.Clamp(settings.steeringDeadbandDegrees + d * .5f, 0, 10));
             AddRow(() => "改完到「存檔」儲存，否則重開程式就會消失。");
         }
@@ -571,14 +571,14 @@ namespace AIT.Riding
                 adjust: d => settings.hapticFrontTtcSeconds = Mathf.Clamp(Mathf.Round(settings.hapticFrontTtcSeconds * 10 + d) / 10, .8f, 4));
             AddRow(() => $"轉向提示距離路口　{settings.hapticTurnCueMetres:0} m",
                 adjust: d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150));
-            AddRow(() => $"後方區域 向後　{settings.hapticBlindSpotBehindMetres:0.0} m",
+            AddRow(() => $"側後警示範圍　往後 {settings.hapticBlindSpotBehindMetres:0.0} m",
                 adjust: d => settings.hapticBlindSpotBehindMetres = Mathf.Clamp(settings.hapticBlindSpotBehindMetres + d * .5f, 1, 20));
-            AddRow(() => $"後方區域 向前延伸　{settings.hapticBlindSpotAheadMetres:0.0} m",
+            AddRow(() => $"側後警示範圍　往前 {settings.hapticBlindSpotAheadMetres:0.0} m",
                 adjust: d => settings.hapticBlindSpotAheadMetres = Mathf.Clamp(settings.hapticBlindSpotAheadMetres + d * .5f, 0, 4));
-            AddRow(() => $"後方區域 側向內緣　{settings.hapticBlindSpotInnerMetres:0.0} m",
+            AddRow(() => $"側後警示範圍　離車身最近 {settings.hapticBlindSpotInnerMetres:0.0} m",
                 adjust: d => settings.hapticBlindSpotInnerMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotInnerMetres * 10 + d) / 10, 0,
                     settings.hapticBlindSpotOuterMetres - .2f));
-            AddRow(() => $"後方區域 側向外緣　{settings.hapticBlindSpotOuterMetres:0.0} m",
+            AddRow(() => $"側後警示範圍　離車身最遠 {settings.hapticBlindSpotOuterMetres:0.0} m",
                 adjust: d => settings.hapticBlindSpotOuterMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotOuterMetres * 10 + d * 2) / 10,
                     Mathf.Max(1, settings.hapticBlindSpotInnerMetres + .2f), 6));
         }
@@ -610,20 +610,20 @@ namespace AIT.Riding
             var settings = session.Settings;
             AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
             AddRow(() => $"騎行速度上限　{settings.maximumSpeedKph:0.#} km/h", adjust: d => settings.maximumSpeedKph = Mathf.Clamp(settings.maximumSpeedKph + d * 5, 1, 120));
-            AddRow(() => $"全油門起步加速　{settings.acceleration:0.0} m/s²",
+            AddRow(() => $"起步加速度　{settings.acceleration:0.0} m/s²（越大起步越快）",
                 adjust: d => settings.acceleration = Mathf.Clamp(Mathf.Round(settings.acceleration * 10 + d) / 10, .1f, 10));
-            AddRow(() => $"全煞減速　{settings.brakingDeceleration:0.00} m/s²",
+            AddRow(() => $"煞車力道　{settings.brakingDeceleration:0.00} m/s²（越大煞得越快）",
                 adjust: d => settings.brakingDeceleration = Mathf.Clamp(settings.brakingDeceleration + d * .25f, .25f, 15));
             AddRow(() => DriveSummary(settings), lines: 2);
-            AddRow(() => $"低速最大轉角　{settings.lowSpeedSteeringDegrees:0.#}°",
+            AddRow(() => $"低速時車輪最多轉　{settings.lowSpeedSteeringDegrees:0.#}°",
                 adjust: d => settings.lowSpeedSteeringDegrees = Mathf.Clamp(settings.lowSpeedSteeringDegrees + d * 2, 1, 45));
-            AddRow(() => $"低速轉向上限　{settings.lowSpeedYawDegreesPerSecond:0.#}°/s",
+            AddRow(() => $"低速時車頭最快轉　每秒 {settings.lowSpeedYawDegreesPerSecond:0.#}°",
                 adjust: d => settings.lowSpeedYawDegreesPerSecond = Mathf.Clamp(settings.lowSpeedYawDegreesPerSecond + d * 5, 1, 180));
             AddRow(() => $"倒退速度上限　{settings.maximumReverseSpeedKph:0.#} km/h",
                 adjust: d => settings.maximumReverseSpeedKph = Mathf.Clamp(settings.maximumReverseSpeedKph + d * .5f, .5f, 6));
-            AddRow(() => $"轉彎側向加速度上限　{settings.maximumLateralAcceleration:0.00} m/s²",
+            AddRow(() => $"過彎最大側向加速度　{settings.maximumLateralAcceleration:0.00} m/s²（越小過彎時自動減速越多）",
                 adjust: d => settings.maximumLateralAcceleration = Mathf.Clamp(settings.maximumLateralAcceleration + d * .25f, .5f, 8));
-            AddRow(() => "套用低速操控預設（轉角 38°、轉向 75°/s、倒退 3 km/h）", activate: () =>
+            AddRow(() => "恢復低速操控預設值（車輪 38°、每秒 75°、倒退 3 km/h）", activate: () =>
             {
                 settings.lowSpeedSteeringDegrees = 38; settings.lowSpeedYawDegreesPerSecond = 75;
                 settings.steeringTransitionSpeedKph = 25; settings.maximumReverseSpeedKph = 3;
@@ -636,9 +636,9 @@ namespace AIT.Riding
         {
             var settings = session.Settings;
             AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
-            AddRow(() => $"混合事件密度　每 5 分鐘 {settings.mixedEventsPerFiveMinutes} 次",
+            AddRow(() => $"突發事件數　每 5 分鐘 {settings.mixedEventsPerFiveMinutes} 次",
                 adjust: d => settings.mixedEventsPerFiveMinutes = Mathf.Clamp(settings.mixedEventsPerFiveMinutes + d, 3, 20));
-            AddRow(() => $"背景車流　{settings.backgroundTrafficPercent}%",
+            AddRow(() => $"路上車輛多寡　{settings.backgroundTrafficPercent}%（100% 最多）",
                 adjust: d => settings.backgroundTrafficPercent = Mathf.Clamp(settings.backgroundTrafficPercent + 10 * d, 30, 100));
             AddRow(() => "正式條件 1–5 都會排混合事件（前車急煞、臨停駛出、轉角行人、側後超車）；試乘不排。", lines: 2);
         }
