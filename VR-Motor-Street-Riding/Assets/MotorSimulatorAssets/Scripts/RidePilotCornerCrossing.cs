@@ -129,7 +129,7 @@ namespace AIT.Riding
             {
                 float at = ride.Navigation.RouteProgress(ride.Model.position);
                 foreach (var turn in selectedPlan.Decisions)
-                    if (turn.turn != 0 && at >= turn.distance - 4 && at <= turn.outgoingStart + 14) return;
+                    if (turn.turn != 0 && at >= turn.distance - 4 && at <= turn.outgoingStart + 6) return;
             }
             var forward = Quaternion.Euler(0, ride.Model.yaw, 0) * Vector3.forward;
             foreach (var candidate in straightSites.Keys)
@@ -137,7 +137,7 @@ namespace AIT.Riding
                 if (used.Contains(candidate.roadsideGroup)) continue;
                 var delta = candidate.conflict - ride.Model.position;
                 float gap = Vector3.Dot(delta, candidate.approach);
-                if (gap < 10 || gap > 42 || Vector3.Dot(forward, candidate.approach) < .90f ||
+                if (gap < 10 || gap > 55 || Vector3.Dot(forward, candidate.approach) < .85f ||
                     rollingRoute && Mathf.Abs(ride.Model.yawRate) > .15f ||
                     Mathf.Abs(Vector3.Dot(delta, CityRoadNetwork.Right(candidate.approach))) > 2.45f) continue;
                 screened++;
