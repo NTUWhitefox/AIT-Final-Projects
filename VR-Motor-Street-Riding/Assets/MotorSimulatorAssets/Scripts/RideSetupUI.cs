@@ -138,6 +138,7 @@ namespace AIT.Riding
         void Update()
         {
             if (Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame) Open();
+            if (IsOpen && Keyboard.current != null) HandleFormalKeys(Keyboard.current);
             if (session.Display.Mode == RideDisplayMode.VR)
             {
                 var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
@@ -208,6 +209,9 @@ namespace AIT.Riding
             if (page != Page.Settings && session.Display.Mode == RideDisplayMode.Desktop &&
                 session.Settings.inputSource == RideInputSource.Keyboard)
                 help.text += "\nS 輕煞，空白鍵重煞。";
+            if (page == Page.Formal || (page == Page.Pilot && FormalRun))
+                help.text = "電腦鍵盤：0–5 開始該條件，Enter 繼續／返回，Esc 取消倒數。" +
+                    (session.Display.Mode == RideDisplayMode.VR ? "控制器射線指向按鈕，按扳機選取。" : "");
             if (page == Page.Settings) { BuildSettings(); return; }
             if (page == Page.Navigation) { BuildNavigation(); return; }
             if (page == Page.Pilot) { BuildPilot(); return; }
@@ -539,6 +543,50 @@ namespace AIT.Riding
                 $"condition={condition};phone={c.phone};haptic_turn={c.turn};haptic_alert={c.alert};limit_s={formalSeconds}"));
             page = Page.Pilot;
             StartPilot(c.phone);
+        }
+
+        // The experimenter drives the formal flow from the PC keyboard (the Unity window must
+        // have focus), so the rider never needs a controller: digits 0–5 start that condition
+        // from the home or formal page, Enter is the pilot page's main button (start, resume or
+        // return), Esc cancels a countdown.
+        static readonly Key[] DigitKeys = { Key.Digit0, Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5 };
+        static readonly Key[] NumpadKeys = { Key.Numpad0, Key.Numpad1, Key.Numpad2, Key.Numpad3, Key.Numpad4, Key.Numpad5 };
+
+        void HandleFormalKeys(Keyboard keyboard)
+        {
+            if (countdownEnds >= 0)
+            {
+                if (keyboard.escapeKey.wasPressedThisFrame)
+                {
+                    countdownEnds = -1;
+                    session.Emit("formal_countdown_cancelled", $"condition={formalCondition};source=keyboard");
+                    BuildPage();
+                }
+                return;
+            }
+            bool hasNavigation = session.Navigation && session.Navigation.Available && session.districtMap;
+            if ((page == Page.Formal || page == Page.Home) && hasNavigation)
+            {
+                for (int i = 0; i < FormalConditions.Length; i++)
+                    if (keyboard[DigitKeys[i]].wasPressedThisFrame || keyboard[NumpadKeys[i]].wasPressedThisFrame)
+                    {
+                        session.Emit("formal_keyboard", $"condition={i}");
+                        LaunchFormal(i);
+                        return;
+                    }
+                return;
+            }
+            if (page != Page.Pilot || !FormalRun) return;
+            if (!keyboard.enterKey.wasPressedThisFrame && !keyboard.numpadEnterKey.wasPressedThisFrame) return;
+            var pilot = session.Pilot;
+            if (pilot.Finished) { LeavePilot(); return; }
+            if (pilot.UsesRoute && session.Navigation.Planning)
+            {
+                if (session.Navigation.CanLaunch) StartPilot(true);
+                else message = "目前找不到可用的首段路線。";
+                return;
+            }
+            StartPilot(false);
         }
 
         // Formal runs start (and resume) through the countdown; free piloting starts at once.
