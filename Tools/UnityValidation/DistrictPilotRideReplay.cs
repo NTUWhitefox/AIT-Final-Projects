@@ -94,7 +94,8 @@ public static class DistrictPilotRideReplay
         if (detail.Contains("kind=CurbMerge")) return Read("predicted_contact_s") >= 1.6f;
         if (!detail.Contains("kind=LeadBrake")) return false;
         float gap = Read("gap_m");
-        return ride.Model.speed >= 5 && detail.Contains("staged=True") && Read("lead_mps") >= 4 &&
+        // Ambient leads (existing traffic) count the same as fed-in ones since 12/12.
+        return ride.Model.speed >= 5 && Read("lead_mps") >= 4 &&
             gap + .02f >= Read("hard_min_m") && gap - .02f <= Read("light_max_m");
     }
 
