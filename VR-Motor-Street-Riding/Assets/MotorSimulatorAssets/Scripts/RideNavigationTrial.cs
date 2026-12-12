@@ -408,7 +408,15 @@ namespace AIT.Riding
         {
             decision = null;
             metres = 0;
-            if (!PhoneGuidanceActive || EventPlan == null) return false;
+            return PhoneGuidanceActive && TryGetNextTurn(position, out decision, out metres);
+        }
+
+        // The next route decision that needs a turn, in any guidance mode (haptic turn cues).
+        internal bool TryGetNextTurn(Vector3 position, out RideNavigationDecision decision, out float metres)
+        {
+            decision = null;
+            metres = 0;
+            if (phase != Phase.Active || EventPlan == null) return false;
             var decisions = Selected.Decisions;
             for (int i = nextDecision; i < decisions.Length; i++)
             {

@@ -93,7 +93,21 @@ namespace AIT.Riding
             Range(s.steeringDeadzone, 0, .5f, "Steering deadzone");
             Range(s.inputTimeoutSeconds, .05f, 2, "Input timeout");
             Range(s.wheelbase, .5f, 3, "Wheelbase"); Range(s.maximumSpeedKph, 1, 120, "Maximum speed");
+            Range(s.externalComPort, 1, 64, "COM port");
+            Range(s.throttleVoltsReleased, 0, 3.3f, "Throttle released volts"); Range(s.throttleVoltsFull, 0, 3.3f, "Throttle full volts");
+            Range(s.brakeVoltsReleased, 0, 3.3f, "Brake released volts"); Range(s.brakeVoltsFull, 0, 3.3f, "Brake full volts");
+            if (Mathf.Abs(s.throttleVoltsFull - s.throttleVoltsReleased) < .02f) throw new InvalidDataException("Throttle released and full readings must differ by at least 0.02 V.");
+            if (Mathf.Abs(s.brakeVoltsFull - s.brakeVoltsReleased) < .02f) throw new InvalidDataException("Brake released and full readings must differ by at least 0.02 V.");
+            Range(s.throttleDeadbandVolts, 0, .2f, "Throttle deadband"); Range(s.brakeDeadbandVolts, 0, .2f, "Brake deadband");
+            Range(s.steeringCentreDegrees, -180, 180, "Steering centre"); Range(s.steeringGain, .25f, 3, "Steering gain");
+            Range(s.steeringDeadbandDegrees, 0, 10, "Steering deadband");
+            Range(s.hapticFrontTtcSeconds, .8f, 4, "Haptic front TTC"); Range(s.hapticTurnCueMetres, 10, 150, "Haptic turn distance");
+            Range(s.hapticBlindSpotBehindMetres, 1, 20, "Blind-spot zone behind"); Range(s.hapticBlindSpotAheadMetres, 0, 4, "Blind-spot zone ahead");
+            Range(s.hapticBlindSpotInnerMetres, 0, 2, "Blind-spot zone inner"); Range(s.hapticBlindSpotOuterMetres, 1, 6, "Blind-spot zone outer");
+            if (s.hapticBlindSpotOuterMetres <= s.hapticBlindSpotInnerMetres + .2f)
+                throw new InvalidDataException("Blind-spot zone outer edge must be at least 0.2 m beyond the inner edge.");
             Range(s.acceleration, .1f, 10, "Acceleration"); Range(s.brakingDeceleration, .1f, 15, "Braking");
+            Range(s.fullTorqueSpeedKph, 1, 120, "Full-torque speed");
             Range(s.coastingDeceleration, 0, 5, "Coasting"); Range(s.quadraticDrag, 0, 1, "Drag");
             Range(s.lowSpeedSteeringDegrees, 1, 45, "Low-speed steering");
             Range(s.highSpeedSteeringDegrees, 1, 20, "High-speed steering");

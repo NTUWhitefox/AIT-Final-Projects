@@ -47,9 +47,33 @@ namespace AIT.Riding
         internal static string StudyBrakeParameters(RideTestSettings s) => System.FormattableString.Invariant(
             $"reaction_assumed_s={StudyReactionSeconds:F2};light_brake_command={StudyLightBrake:F2};full_brake_command=1.00;full_brake_mps2={s.brakingDeceleration:F3};coast_mps2={s.coastingDeceleration:F3};quadratic_drag={s.quadraticDrag:F5}");
 
+        internal const float GovernorSeconds = .8f;
+        internal const float DirectSteeringRate = 240;
+
+        // Low-speed lock is independent of the global maximum driving speed.
+        static float SteeringSpeedFraction(float speed, RideTestSettings s)
+            => Mathf.SmoothStep(0, 1, Mathf.Abs(speed) / Mathf.Max(.1f, s.steeringTransitionSpeedKph / 3.6f));
+
+        internal static float MaxSteerDegrees(float speed, RideTestSettings s)
+            => Mathf.Lerp(s.lowSpeedSteeringDegrees, s.highSpeedSteeringDegrees, SteeringSpeedFraction(speed, s));
+
+        // Throttle is a drive-force request. Below fullTorqueSpeedKph the drive is
+        // torque-limited (constant acceleration); above it, power-limited, so the
+        // available acceleration falls as 1/speed. The speed cap acts like a
+        // scooter speed limiter: it trims drive so speed settles on the cap
+        // instead of being clamped, and closing the throttle coasts down through
+        // rolling resistance and v² air drag.
+        internal static float DriveAcceleration(float speed, float throttle, RideTestSettings settings, float capKph)
+        {
+            float torqueLimitSpeed = Mathf.Max(.1f, settings.fullTorqueSpeedKph / 3.6f);
+            float available = settings.acceleration * Mathf.Min(1, torqueLimitSpeed / Mathf.Max(speed, .01f));
+            float cap = Mathf.Min(settings.maximumSpeedKph, capKph) / 3.6f;
+            float governor = Mathf.Max(0, Drag(speed, settings) + (cap - speed) / GovernorSeconds);
+            return Mathf.Min(Mathf.Clamp01(throttle) * available, governor);
+        }
+
         internal static float ForwardSpeed(float speed, float throttle, RideTestSettings settings, float capKph, float dt)
-            => Mathf.Clamp(speed + (Mathf.Clamp01(throttle) * settings.acceleration - Drag(speed, settings)) * dt,
-                0, Mathf.Min(settings.maximumSpeedKph, capKph) / 3.6f);
+            => Mathf.Max(0, speed + (DriveAcceleration(speed, throttle, settings, capKph) - Drag(speed, settings)) * dt);
 
         public void Step(RideInputFrame input, RideTestSettings s, float capKph, float dt)
         {
@@ -71,11 +95,12 @@ namespace AIT.Riding
                 speed = ForwardSpeed(speed, input.throttle, s, capKph, dt);
             acceleration = (speed - previousSpeed) / dt;
             float magnitude = Mathf.Abs(speed);
-            // Low-speed lock is independent of the global maximum driving speed.
-            float fraction = Mathf.SmoothStep(0, 1, magnitude / Mathf.Max(.1f, s.steeringTransitionSpeedKph / 3.6f));
-            float maxSteer = Mathf.Lerp(s.lowSpeedSteeringDegrees, s.highSpeedSteeringDegrees, fraction);
+            float fraction = SteeringSpeedFraction(speed, s);
+            float maxSteer = MaxSteerDegrees(speed, s);
+            // A physical handlebar is already a position; only a light filter, not the stick/key slew.
+            float steerRate = input.directSteering ? Mathf.Max(s.steeringRateDegreesPerSecond, DirectSteeringRate) : s.steeringRateDegreesPerSecond;
             steeringDegrees = Mathf.MoveTowards(steeringDegrees,
-                Mathf.Clamp(input.steering, -1, 1) * maxSteer, s.steeringRateDegreesPerSecond * dt);
+                Mathf.Clamp(input.steering, -1, 1) * maxSteer, steerRate * dt);
             float requestedRate = speed * Mathf.Tan(steeringDegrees * Mathf.Deg2Rad) / Mathf.Max(0.5f, s.wheelbase);
             float rateLimit = Mathf.Min(Mathf.Lerp(s.lowSpeedYawDegreesPerSecond, s.maximumYawDegreesPerSecond, fraction) * Mathf.Deg2Rad,
                 s.maximumLateralAcceleration / Mathf.Max(magnitude, 0.1f));

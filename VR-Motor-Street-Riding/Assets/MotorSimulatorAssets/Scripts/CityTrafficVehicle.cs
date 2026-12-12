@@ -121,9 +121,10 @@ namespace AIT.Riding
             }
             Initialise();
         }
-        void OnEnable() { if (session) session.SessionEvent += OnSessionEvent; }
+        void OnEnable() { if (session) session.SessionEvent += OnSessionEvent; NoteMoved(); }
         void OnDisable()
         {
+            NoteMoved();
             if (session) session.SessionEvent -= OnSessionEvent;
             ReleaseReservation();
             if (motionVisual) motionVisual.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
@@ -168,6 +169,7 @@ namespace AIT.Riding
             {
                 curbMerge.Reset();
                 transform.SetPositionAndRotation(curbMerge.path[0], Quaternion.Euler(0, curbMerge.parkedYaw, 0));
+                NoteMoved();
                 previousPosition = transform.position;
                 previousRotation = transform.rotation;
                 if (motionVisual) motionVisual.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
@@ -220,7 +222,11 @@ namespace AIT.Riding
             Sample(progress, out var rear, out float yaw, out _);
             var rotation = Quaternion.Euler(0, yaw, 0);
             transform.SetPositionAndRotation(rear - rotation * Vector3.forward * rearAxleZ, rotation);
+            NoteMoved();
         }
+
+        // Keeps the traffic flow's per-step obstacle snapshot in step with this body.
+        void NoteMoved() { if (districtFlow) districtFlow.VehicleMoved(this); }
         CityTrafficTurn NextTurn(float progress, out float lap, out int index)
         {
             float currentLap = Mathf.Floor(progress / Length) * Length;
@@ -461,19 +467,24 @@ namespace AIT.Riding
 
         internal void ClearStudyBrake() => studyBrakeSpeed = float.PositiveInfinity;
         internal static float RampStudyBrake(float rate, float dt) => Mathf.MoveTowards(rate, 5, 12 * dt);
+        static readonly Unity.Profiling.ProfilerMarker SnapshotMarker = new("Traffic.BuildSnapshot"),
+            LimitMarker = new("Traffic.TravelLimit"), DriveMarker = new("Traffic.Drive");
+
         void FixedUpdate()
         {
             if (distances == null || curbMerge != null && !curbMerge.Joined) return;
             previousPosition = transform.position;
             previousRotation = transform.rotation;
             if (session && !session.Running) return;
+            if (districtFlow) using (SnapshotMarker.Auto()) districtFlow.BeginVehicleStep();
             if ((reserved || reservedSignal) && Progress > releaseAt) ReleaseReservation();
             if (studyPassOffset != 0 && studyPassTargetOffset != 0 && studyPassOffset != studyPassTargetOffset)
                 studyPassOffset = Mathf.MoveTowards(studyPassOffset, studyPassTargetOffset, 1.8f * Time.fixedDeltaTime);
             var turn = NextTurn(Mathf.Max(Progress, studyClearedJunctionUntil), out float lap, out int index);
-            float usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
+            float usable;
+            using (LimitMarker.Auto()) usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
             trafficRoom = usable;
-            Drive(turn, lap, index, usable);
+            using (DriveMarker.Auto()) Drive(turn, lap, index, usable);
             if (studyPassOffset != 0 && !StudyPassActive) studyPassOffset = 0;
         }
 
@@ -488,6 +499,7 @@ namespace AIT.Riding
             bool brakingNow = speed < Speed - .01f;
             Speed = speed;
             transform.SetPositionAndRotation(point, rotation);
+            NoteMoved();
             AnimateWheels(travelled, curve);
             Lamps(brakingNow, indicator);
         }

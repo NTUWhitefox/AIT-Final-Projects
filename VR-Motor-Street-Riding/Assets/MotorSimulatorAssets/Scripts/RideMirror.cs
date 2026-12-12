@@ -15,6 +15,9 @@ namespace AIT.Riding
         RenderTexture texture;
         Material material;
         float nextRender;
+        // Only one mirror renders per frame. Both used to come due in the same
+        // frame (~2.2 ms together), which made frame times uneven in VR.
+        static int claimedFrame = -1;
 
         void Start()
         {
@@ -52,8 +55,10 @@ namespace AIT.Riding
             // Schedule normal pipeline cameras instead of nested manual render
             // requests. This keeps the main camera/XR render context intact and
             // lets URP submit all cameras within one frame.
-            mirrorCamera.enabled = session.Settings.mirrorsEnabled && Time.unscaledTime >= nextRender;
+            mirrorCamera.enabled = session.Settings.mirrorsEnabled && Time.unscaledTime >= nextRender &&
+                claimedFrame != Time.frameCount;
             if (!mirrorCamera.enabled) return;
+            claimedFrame = Time.frameCount;
             nextRender = Time.unscaledTime + 1f / session.Settings.mirrorUpdatesPerSecond;
         }
 

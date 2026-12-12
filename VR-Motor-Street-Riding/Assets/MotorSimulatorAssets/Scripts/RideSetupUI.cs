@@ -14,6 +14,10 @@ namespace AIT.Riding
     [DefaultExecutionOrder(200)]
     public sealed class RideSetupUI : MonoBehaviour
     {
+        // World-space text is rasterised at fontSize × this. At 10 a size-28 CJK glyph was
+        // 280 px and the menu overflowed the 4096 px dynamic font atlas. At 0.0012 m per
+        // unit and ~1.3 m away, 3 still exceeds the headset's pixel density.
+        const float VrTextPixelsPerUnit = 3;
         public bool IsOpen { get; private set; }
         public Canvas MenuCanvas { get; private set; }
         public IReadOnlyList<Button> Buttons => buttons;
@@ -22,7 +26,7 @@ namespace AIT.Riding
         RectTransform panel, pageRoot;
         Font font;
         Text title, status, help;
-        Text pilotDebugText, pilotTargetText;
+        Text pilotDebugText, pilotTargetText, picoLive, driveSummary;
         Canvas pilotDebugCanvas, pilotTargetCanvas;
         CanvasGroup contactPulse;
         float nextPilotDebugUpdate;
@@ -51,7 +55,7 @@ namespace AIT.Riding
                 MenuCanvas.renderMode = RenderMode.WorldSpace;
                 ((RectTransform)root.transform).sizeDelta = new Vector2(940, 780);
                 root.transform.localScale = Vector3.one * .0012f;
-                scaler.dynamicPixelsPerUnit = 10;
+                scaler.dynamicPixelsPerUnit = VrTextPixelsPerUnit;
                 root.GetComponent<GraphicRaycaster>().enabled = false;
                 root.AddComponent<TrackedDeviceGraphicRaycaster>();
                 eventSystem = new GameObject("Ride XR menu input", typeof(EventSystem), typeof(XRUIInputModule));
@@ -99,6 +103,7 @@ namespace AIT.Riding
         public void Close()
         {
             IsOpen = false; startRequested = false;
+            if (session && session.input.HasPico) session.input.Pico.setupHold = false;
             if (ControllerUI) ControllerUI.SetMenuOpen(false);
             if (MenuCanvas) MenuCanvas.gameObject.SetActive(false);
         }
@@ -126,6 +131,8 @@ namespace AIT.Riding
                 {
                     nextStatus = Time.unscaledTime + .1f;
                     status.text = $"{session.Display.Status} | {session.Settings.inputSource}: {(session.CurrentInput.connected ? "已連接" : "未連接")}\n{session.Status}\n{message}";
+                    if (page == Page.Settings && picoLive && session.input.HasPico) picoLive.text = session.input.Pico.Describe();
+                    if (page == Page.Settings && driveSummary) driveSummary.text = DriveSummary(session.Settings);
                 }
             }
         }
@@ -157,6 +164,8 @@ namespace AIT.Riding
                 Release(child.gameObject);
             }
             buttons.Clear();
+            picoLive = driveSummary = null;
+            if (session.input.HasPico) session.input.Pico.setupHold = false;
             title.text = page switch
             {
                 Page.Settings => "設定",
@@ -348,7 +357,7 @@ namespace AIT.Riding
             {
                 root.localPosition = new Vector3(0, -.18f, 1.15f);
                 root.localScale = Vector3.one * .00115f;
-                scaler.dynamicPixelsPerUnit = 10;
+                scaler.dynamicPixelsPerUnit = VrTextPixelsPerUnit;
             }
             else
             {
@@ -389,7 +398,7 @@ namespace AIT.Riding
                 pilotDebugCanvas.worldCamera = session.headCamera;
                 root.localPosition = new Vector3(.32f, .31f, 1.35f);
                 root.localScale = Vector3.one * .0012f;
-                scaler.dynamicPixelsPerUnit = 10;
+                scaler.dynamicPixelsPerUnit = VrTextPixelsPerUnit;
                 panel = Rect("Panel", root, Vector2.zero, size);
             }
             else
@@ -582,6 +591,20 @@ namespace AIT.Riding
                 y -= 63;
                 return Refresh;
             }
+            void Pair(string leftId, Func<string> leftValue, Action leftApply, string rightId, Func<string> rightValue, Action rightApply)
+            {
+                Button left = null, right = null;
+                void Apply(Action apply, string id)
+                {
+                    apply();
+                    left.GetComponentInChildren<Text>().text = leftValue();
+                    right.GetComponentInChildren<Text>().text = rightValue();
+                    session.Emit("settings", id);
+                }
+                left = AddButton(leftId, leftValue(), new Vector2(-183, y), new Vector2(358, 55), () => Apply(leftApply, leftId), content, 23);
+                right = AddButton(rightId, rightValue(), new Vector2(183, y), new Vector2(358, 55), () => Apply(rightApply, rightId), content, 23);
+                y -= 63;
+            }
 
             var settings = session.Settings;
             var trial = session.Navigation;
@@ -618,6 +641,72 @@ namespace AIT.Riding
             Adjust("EyeForward", () => $"眼睛前後　{settings.seatedEyePosition.z:0.00} m", d => ChangeEye(2, d));
             Adjust("EyeSide", () => $"眼睛左右　{settings.seatedEyePosition.x:0.00} m", d => ChangeEye(0, d));
             Switch("Recenter", () => "以目前坐姿置中", () => { session.Calibrate(); PositionPanel(); });
+
+            // Hardware mapping. The port stays open while this page is shown so
+            // readings can be checked before switching the input to External.
+            var pico = session.input.Pico;
+            pico.setupHold = true;
+            Section("外接把手（Pico）");
+            picoLive = Label(content, pico.Describe(), new Vector2(0, y - 8), new Vector2(724, 70), 21);
+            y -= 86;
+            Adjust("PicoPort", () => $"序列埠　COM{settings.externalComPort}",
+                d => settings.externalComPort = Mathf.Clamp(settings.externalComPort + (int)d, 1, 64));
+            Pair("ThrottleReleased", () => $"記錄油門放開 {settings.throttleVoltsReleased:0.000} V",
+                () => settings.throttleVoltsReleased = CaptureVolts(true, settings.throttleVoltsFull),
+                "ThrottleFull", () => $"記錄油門全開 {settings.throttleVoltsFull:0.000} V",
+                () => settings.throttleVoltsFull = CaptureVolts(true, settings.throttleVoltsReleased));
+            Adjust("ThrottleDeadband", () => $"油門起始死區　{settings.throttleDeadbandVolts:0.000} V",
+                d => settings.throttleDeadbandVolts = Mathf.Clamp(Mathf.Round(settings.throttleDeadbandVolts * 200 + d) / 200, 0, .2f));
+            Pair("BrakeReleased", () => $"記錄煞車放開 {settings.brakeVoltsReleased:0.000} V",
+                () => settings.brakeVoltsReleased = CaptureVolts(false, settings.brakeVoltsFull),
+                "BrakeFull", () => $"記錄煞車全握 {settings.brakeVoltsFull:0.000} V",
+                () => settings.brakeVoltsFull = CaptureVolts(false, settings.brakeVoltsReleased));
+            Adjust("BrakeDeadband", () => $"煞車起始死區　{settings.brakeDeadbandVolts:0.000} V",
+                d => settings.brakeDeadbandVolts = Mathf.Clamp(Mathf.Round(settings.brakeDeadbandVolts * 200 + d) / 200, 0, .2f));
+            Switch("SteeringCentre", () => $"以目前把手位置為中心（{settings.steeringCentreDegrees:0.0}°）", () =>
+            {
+                if (!pico.TryGetSmoothed(out _, out _, out float degrees)) throw new InvalidOperationException("尚未收到 Pico 轉向資料。");
+                settings.steeringCentreDegrees = Mathf.Round(degrees * 10) / 10;
+            });
+            Adjust("SteeringGain", () => $"轉向係數（車輪角／把手角）×{settings.steeringGain:0.00}",
+                d => settings.steeringGain = Mathf.Clamp(Mathf.Round(settings.steeringGain * 20 + d) / 20, .25f, 3));
+            Switch("SteeringInvert", () => "轉向方向  " + (settings.steeringInverted ? "反向" : "正常"),
+                () => settings.steeringInverted = !settings.steeringInverted);
+            Adjust("SteeringDeadband", () => $"轉向中心死區　{settings.steeringDeadbandDegrees:0.0}°",
+                d => settings.steeringDeadbandDegrees = Mathf.Clamp(settings.steeringDeadbandDegrees + d * .5f, 0, 10));
+
+            // Study toggles decide which cues the ride may send; tests always send.
+            var haptics = session.Haptics;
+            Section("觸覺提示（Pico）");
+            Switch("HapticTurn", () => "導航左右轉提示  " + OnOff(settings.hapticTurnCues),
+                () => settings.hapticTurnCues = !settings.hapticTurnCues);
+            Switch("HapticFront", () => "前方障礙警示  " + OnOff(settings.hapticFrontCues),
+                () => settings.hapticFrontCues = !settings.hapticFrontCues);
+            Switch("HapticBlindSpot", () => "左右後方來車警示  " + OnOff(settings.hapticBlindSpotCues),
+                () => settings.hapticBlindSpotCues = !settings.hapticBlindSpotCues);
+            Adjust("HapticFrontTtc", () => $"前方警示 TTC 門檻　{settings.hapticFrontTtcSeconds:0.0} 秒",
+                d => settings.hapticFrontTtcSeconds = Mathf.Clamp(Mathf.Round(settings.hapticFrontTtcSeconds * 10 + d) / 10, .8f, 4));
+            Adjust("HapticTurnMetres", () => $"轉向提示距離路口　{settings.hapticTurnCueMetres:0} m",
+                d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 10, 150));
+            Adjust("HapticZoneBehind", () => $"後方區域 向後　{settings.hapticBlindSpotBehindMetres:0.0} m",
+                d => settings.hapticBlindSpotBehindMetres = Mathf.Clamp(settings.hapticBlindSpotBehindMetres + d * .5f, 1, 20));
+            Adjust("HapticZoneAhead", () => $"後方區域 向前延伸　{settings.hapticBlindSpotAheadMetres:0.0} m",
+                d => settings.hapticBlindSpotAheadMetres = Mathf.Clamp(settings.hapticBlindSpotAheadMetres + d * .5f, 0, 4));
+            Adjust("HapticZoneInner", () => $"後方區域 側向內緣　{settings.hapticBlindSpotInnerMetres:0.0} m",
+                d => settings.hapticBlindSpotInnerMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotInnerMetres * 10 + d) / 10, 0,
+                    settings.hapticBlindSpotOuterMetres - .2f));
+            Adjust("HapticZoneOuter", () => $"後方區域 側向外緣　{settings.hapticBlindSpotOuterMetres:0.0} m",
+                d => settings.hapticBlindSpotOuterMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotOuterMetres * 10 + d * 2) / 10,
+                    Mathf.Max(1, settings.hapticBlindSpotInnerMetres + .2f), 6));
+            void TestCue(RideHapticCue cue, string label)
+                => message = $"測試{label}：{haptics.Cue(cue, "menu_test", force: true)}";
+            Pair("HapticTestLeft", () => "測試 左轉", () => TestCue(RideHapticCue.TurnLeft, "左轉"),
+                "HapticTestRight", () => "測試 右轉", () => TestCue(RideHapticCue.TurnRight, "右轉"));
+            Pair("HapticTestBlindLeft", () => "測試 左後方", () => TestCue(RideHapticCue.BlindSpotLeft, "左後方"),
+                "HapticTestBlindRight", () => "測試 右後方", () => TestCue(RideHapticCue.BlindSpotRight, "右後方"));
+            Pair("HapticTestFront", () => "測試 前方障礙", () => TestCue(RideHapticCue.FrontObstacle, "前方障礙"),
+                "HapticStop", () => "全部停止", () => { haptics.StopAll("menu"); message = "已送出停止"; });
+
             Section("舒適");
             string[] comfort = { "車身傾斜，視角水平", "車身與視角皆直立", "車身傾斜，視角小幅傾斜" };
             Switch("Comfort", () => comfort[(int)settings.comfortMode], session.CycleComfort);
@@ -626,6 +715,20 @@ namespace AIT.Riding
             Section("操控與速度");
             Adjust("SpeedLimit", () => $"騎行速度上限　{settings.maximumSpeedKph:0.#} km/h",
                 d => settings.maximumSpeedKph = Mathf.Clamp(settings.maximumSpeedKph + d * 5, 1, 120));
+            Adjust("LaunchAcceleration", () => $"全油門起步加速　{settings.acceleration:0.0} m/s²",
+                d => settings.acceleration = Mathf.Clamp(Mathf.Round(settings.acceleration * 10 + d) / 10, .1f, 10));
+            Adjust("FullTorqueSpeed", () => $"定扭力至　{settings.fullTorqueSpeedKph:0} km/h",
+                d => settings.fullTorqueSpeedKph = Mathf.Clamp(settings.fullTorqueSpeedKph + d, 1, 120));
+            Adjust("BrakeDecel", () => $"全煞減速　{settings.brakingDeceleration:0.00} m/s²",
+                d => settings.brakingDeceleration = Mathf.Clamp(settings.brakingDeceleration + d * .25f, .25f, 15));
+            Adjust("Coasting", () => $"滾動與引擎阻力　{settings.coastingDeceleration:0.00} m/s²",
+                d => settings.coastingDeceleration = Mathf.Clamp(Mathf.Round(settings.coastingDeceleration * 20 + d) / 20, 0, 5));
+            Adjust("AirDrag", () => $"風阻係數　{settings.quadraticDrag * 1000:0.0}×10⁻³ /m",
+                d => settings.quadraticDrag = Mathf.Clamp(Mathf.Round(settings.quadraticDrag * 2000 + d) / 2000, 0, 1));
+            Adjust("LateralLimit", () => $"轉彎側向加速度上限　{settings.maximumLateralAcceleration:0.00} m/s²",
+                d => settings.maximumLateralAcceleration = Mathf.Clamp(settings.maximumLateralAcceleration + d * .25f, .5f, 8));
+            driveSummary = Label(content, DriveSummary(settings), new Vector2(0, y), new Vector2(724, 52), 21);
+            y -= 60;
             var refreshSteering = Adjust("SteeringLock", () => $"低速最大轉角　{settings.lowSpeedSteeringDegrees:0.#}°",
                 d => settings.lowSpeedSteeringDegrees = Mathf.Clamp(settings.lowSpeedSteeringDegrees + d * 2, 1, 45));
             var refreshYaw = Adjust("LowYaw", () => $"低速轉向上限　{settings.lowSpeedYawDegreesPerSecond:0.#}°/s",
@@ -663,6 +766,41 @@ namespace AIT.Riding
         }
 
         static string OnOff(bool enabled) => enabled ? "開" : "關";
+
+        float CaptureVolts(bool throttle, float otherEnd)
+        {
+            var pico = session.input.Pico;
+            if (!pico.TryGetSmoothed(out float throttleVolts, out float brakeVolts, out _))
+                throw new InvalidOperationException("尚未收到 Pico 資料，請確認序列埠。");
+            float volts = Mathf.Round((throttle ? throttleVolts : brakeVolts) * 1000) / 1000;
+            if (Mathf.Abs(volts - otherEnd) < .02f)
+                throw new InvalidOperationException("放開與全開（全握）的讀值至少要差 0.02 V。");
+            message = $"已記錄 {(throttle ? "油門" : "煞車")} {volts:0.000} V";
+            return volts;
+        }
+
+        // Full-throttle and full-brake figures from the same model the ride and event predictions use.
+        static string DriveSummary(RideTestSettings s)
+        {
+            const float dt = 1f / 90;
+            float cap = s.maximumSpeedKph / 3.6f, speed = 0, t = 0, to30 = float.NaN, toCap = float.NaN;
+            while (t < 60 && float.IsNaN(toCap))
+            {
+                speed = PlanarScooterModel.ForwardSpeed(speed, 1, s, s.maximumSpeedKph, dt);
+                t += dt;
+                if (float.IsNaN(to30) && speed >= 30 / 3.6f) to30 = t;
+                if (speed >= cap * .97f) toCap = t;
+            }
+            float brakeFrom = Mathf.Min(30, s.maximumSpeedKph) / 3.6f, distance = 0;
+            for (speed = brakeFrom; speed > 0;)
+            {
+                speed = PlanarScooterModel.BrakeSpeed(speed, 1, s, dt);
+                distance += speed * dt;
+            }
+            string a30 = float.IsNaN(to30) ? "未達 30 km/h" : $"0→30 km/h {to30:0.0} s";
+            string aCap = float.IsNaN(toCap) ? "60 s 內未達上限" : $"達上限 {toCap:0.0} s";
+            return $"全油門 {a30}，{aCap}\n{brakeFrom * 3.6f:0} km/h 全煞停止距離 {distance:0.0} m（不含反應時間）";
+        }
 
         void BuildProfileControls(RectTransform content, float y)
         {
