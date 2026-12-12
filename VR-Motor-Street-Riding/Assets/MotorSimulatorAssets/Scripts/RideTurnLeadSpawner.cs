@@ -105,7 +105,17 @@ namespace AIT.Riding
                     rollingIn = false;
                 }
                 else if (allowBrake && !rollingIn)
-                    actor.SetStudyCruise(Mathf.Max(4.5f, ride.Model.speed - 1.35f));
+                {
+                    // Pace the lead to the rider. A rider coming out of the corner well behind the
+                    // lead could only close at 1.35 m/s and ran out of straight; the lead now holds
+                    // back while the gap is long and resumes once the rider is near the brake window.
+                    // Only while the rider is actually closing: a rider who has settled behind
+                    // the lead would otherwise slow with it and the pair would crawl together.
+                    float riderSpeed = ride.Model.speed;
+                    float gap = riderSpeed > actor.Speed + .8f ? ApproachGap() : float.NaN;
+                    float holdBack = float.IsNaN(gap) ? 0 : Mathf.Clamp((gap - preferredGap - 2) * .4f, 0, 3);
+                    actor.SetStudyCruise(Mathf.Max(holdBack > 0 ? 3f : 4.5f, riderSpeed - 1.35f - holdBack));
+                }
             }
             if (!mayPlace || actor || elapsed < nextCheck) return;
             nextCheck = elapsed + .13;
@@ -352,6 +362,22 @@ namespace AIT.Riding
             corridorEnd - vehicle.Progress >= EventRunout(vehicle);
 
         internal bool WasStaged(CityTrafficVehicle vehicle) => staged.Contains(vehicle);
+
+        // Metres from the rider to the lead's tail along the approach, NaN when the rider is
+        // not yet on it (still in the turn or on another road).
+        float ApproachGap()
+        {
+            var rider = ride.Model.position;
+            float start = Mathf.Max(0, approachStart);
+            float end = Mathf.Min(approachLine.Length, start + MaximumStudyRoadMetres);
+            float station = approachLine.Nearest(rider, start, end);
+            if (station < start + .25f || (approachLine.At(station) - rider).sqrMagnitude > 2.6f * 2.6f) return float.NaN;
+            var box = actor.GetComponent<BoxCollider>();
+            var tail = box ? box.transform.TransformPoint(box.center - Vector3.forward * (box.size.z * .5f))
+                : actor.transform.position + actor.transform.forward * actor.rearAxleZ;
+            float ahead = approachLine.Nearest(tail, station, end);
+            return ahead - station;
+        }
 
         internal bool RiderSharesApproach(Vector3 rider, Vector3 rear)
         {

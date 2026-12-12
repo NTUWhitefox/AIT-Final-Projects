@@ -352,17 +352,26 @@ namespace AIT.Riding
                 lightDistance += lightSpeed * dt;
                 hardClosure = Mathf.Max(hardClosure, hardDistance - leadDistance);
                 // A distant encounter that only becomes a contact much later feels like following.
-                if (time < (turnLead != null ? 3.45f : LightContactHorizon))
+                // A rider following at an ordinary two-second headway sat just outside the
+                // 3.45 s horizon on every approach; the mixed trial accepts a slightly later contact.
+                if (time < (turnLead != null ? 4.4f : LightContactHorizon))
                     lightClosure = Mathf.Max(lightClosure, lightDistance - leadDistance);
             }
             return turnLead == null ? (Mathf.Max(2.2f, hardClosure + .45f), lightClosure - .45f)
-                : (Mathf.Max(1.8f, hardClosure + .3f), lightClosure - .2f);
+                : (Mathf.Max(1.8f, hardClosure + (mixedTrial ? 2f : .3f)), lightClosure - .2f);
         }
 
         float RollingSpeed(float startingSpeed) => Mathf.Max(turnLead == null ? MinimumLeadRollingSpeed : 1.5f, startingSpeed * .4f);
         static float RehearsalRollingSpeed(float startingSpeed) => Mathf.Max(.7f, startingSpeed * .4f);
+        // In the mixed trial a lead that brakes to a crawl stays there for a moment instead of
+        // pulling away the instant it gets there: a rider at an ordinary headway then still has
+        // to brake, which widens the gap window the event can start from.
         bool ShouldRelease(double elapsed, float speed, float target)
-            => elapsed >= (target <= .90f ? 2.15f : MaximumLeadBrakeTime) || speed <= target + .001f;
+        {
+            bool crawl = target <= .90f;
+            if (elapsed >= (crawl ? mixedTrial ? 3.2f : 2.15f : MaximumLeadBrakeTime)) return true;
+            return speed <= target + .001f && !(crawl && mixedTrial && elapsed < 2.5);
+        }
 
         static SearchResult Later(SearchResult a, SearchResult b) => a >= b ? a : b;
         static float ApproachWidth(BoxCollider box) => Mathf.Min(1.65f, box.size.x * .5f + .49f);

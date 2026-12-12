@@ -512,11 +512,13 @@ namespace AIT.Riding
             string entry = turn.signal ? turn.signal.TrafficEntryAllowed(turn, this, false, false).ToString() : "-";
             string passBlocker = districtFlow.LastBlocker;
             string other = "-";
+            // Describe the vehicle in the way: the one directly ahead, else the one holding the passage.
+            string lookFor = blocker != "none" ? blocker : passBlocker;
             if (fleet != null) foreach (var car in fleet)
-                if (car && car.name == blocker)
+                if (car && car.name == lookFor)
                 {
                     var rel = car.transform.position - transform.position;
-                    other = FormattableString.Invariant($"yaw={car.transform.eulerAngles.y:F0},ahead={Vector3.Dot(rel, transform.forward):F2},side={Vector3.Dot(rel, transform.right):F2},v={car.Speed:F1},{car.StallStudyState}");
+                    other = FormattableString.Invariant($"yaw={car.transform.eulerAngles.y:F0},ahead={Vector3.Dot(rel, transform.forward):F2},side={Vector3.Dot(rel, transform.right):F2},v={car.Speed:F1},x={car.transform.position.x:F1},z={car.transform.position.z:F1},stop={car.StudyNextStop(car.Progress) - car.Progress:F1},{car.StallStudyState}");
                     break;
                 }
             session.Emit("traffic_stall", FormattableString.Invariant(
