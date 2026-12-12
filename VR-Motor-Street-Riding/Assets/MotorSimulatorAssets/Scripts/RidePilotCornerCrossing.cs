@@ -114,6 +114,15 @@ namespace AIT.Riding
             }
             if (!allowStart || elapsed < lastScan + .10 || ride.Model.speed < 3 || ride.CurrentInput.brake > .18f) return;
             lastScan = elapsed;
+            // Right after a corner the rider's line and speed are still settling and every forecast
+            // made there has been wrong by a metre or more; on a rolling route wait until the
+            // rider is 14 m past the turn before a walker may step out.
+            if (rollingRoute && selectedPlan != null && ride.Navigation)
+            {
+                float at = ride.Navigation.RouteProgress(ride.Model.position);
+                foreach (var turn in selectedPlan.Decisions)
+                    if (turn.turn != 0 && at >= turn.distance - 4 && at <= turn.outgoingStart + 14) return;
+            }
             var forward = Quaternion.Euler(0, ride.Model.yaw, 0) * Vector3.forward;
             foreach (var candidate in straightSites.Keys)
             {
@@ -236,7 +245,10 @@ namespace AIT.Riding
                 float contact = -1;
                 var forecast = ride.Model.speed < 2.6f || !InForwardCorridor(ride.Model.position, point)
                     ? CrossingForecast.OutsideApproach : Forecast(site, path, speed, next, false, out contact);
-                if (forecast == CrossingForecast.ClosePass && RevealDistance(ride.Model.position, point))
+                // A close pass rests on where the rider will be in a second or two; on a rolling route,
+                // where speed and line are still settling after a corner, that guess was wrong by
+                // enough to make it a contact, so there the walker waits at the kerb instead.
+                if (forecast == CrossingForecast.ClosePass && !rollingRoute && contact >= 1.6f && RevealDistance(ride.Model.position, point))
                 {
                     closePasses++;
                     measured = true;
@@ -431,7 +443,8 @@ namespace AIT.Riding
             // A rider pulling away from a corner is faster by the time they react: the braking
             // forecast uses the speed they will have then. The continuing path keeps the current
             // speed, since a faster assumption there turns a real meeting into a predicted close pass.
-            float riderSpeed = ride.Model.speed + Mathf.Max(0, ride.Model.acceleration) * .9f;
+            // Any rider may be at full throttle by then, so the configured acceleration is assumed.
+            float riderSpeed = ride.Model.speed + Mathf.Max(ride.Model.acceleration, ride.Settings.acceleration) * .9f;
             float hardSpeed = riderSpeed, hardTravel = 0;
             float radius = ContactRadius + .07f;
             float closePass = -1;
@@ -473,7 +486,21 @@ namespace AIT.Riding
                 if (closePass < 0 && visibleAt >= 0 && separation < ClosePassRadius * ClosePassRadius)
                     closePass = seconds - visibleAt;
             }
-            if (contact >= 0) return contact is >= .9f and <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
+            // The braking path above only checks that the rider and walker are never in the same
+            // place at the same time; a hard-braking rider may slip past ahead of the walker, and a
+            // rider a little slower or later than assumed then meets the walker in the lane. A
+            // calibrated event asks for more: the prompt full brake must stop short of the walker's line.
+            if (contact >= 0)
+            {
+                float react = Mathf.Max(0, visibleAt) + PlanarScooterModel.StudyReactionSeconds + (lookForReveal ? .12f : .025f);
+                float pull = Mathf.Max(0, ride.Model.acceleration);
+                float speedAtBrake = ride.Model.speed + pull * react;
+                float stopTravel = ride.Model.speed * react + .5f * pull * react * react + speedAtBrake * speedAtBrake / (2 * Mathf.Max(.5f, ride.Settings.brakingDeceleration));
+                float lineGap = Vector3.Dot(candidate.conflict - ride.Model.position, candidate.approach) - ContactRadius - .4f;
+                if (stopTravel > lineGap) return CrossingForecast.TooLateToBrake;
+            }
+            // A rolling route meets the walker just after a corner, where speed is still changing; it asks for more time.
+            if (contact >= 0) return contact >= (rollingRoute ? 1.4f : .9f) && contact <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
             if (closePass is >= .85f and <= 2.75f)
             {
                 contact = closePass;

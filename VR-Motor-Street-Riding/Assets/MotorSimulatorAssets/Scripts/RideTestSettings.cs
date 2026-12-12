@@ -59,6 +59,8 @@ namespace AIT.Riding
         public bool hazardEventsEnabled;
         [Range(.6f, 2f)] public float hazardLeadSeconds = 1.1f;
         [Range(3, 20)] public int mixedEventsPerFiveMinutes = 10;
+        // Share of the baked background fleet that drives during a pilot ride; the rest stay parked out of play.
+        [Range(30, 100)] public int backgroundTrafficPercent = 100;
 
         [Header("Logging (local; no network transmission)")]
         [Range(1, 90)] public int telemetryHz = 20;

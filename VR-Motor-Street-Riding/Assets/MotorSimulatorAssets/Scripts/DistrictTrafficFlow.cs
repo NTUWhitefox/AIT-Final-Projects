@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace AIT.Riding
@@ -34,6 +35,26 @@ namespace AIT.Riding
             vehicles.CopyTo(allVehicles, 0);
             curbVehicles.CopyTo(allVehicles, vehicles.Length);
             foreach (var vehicle in allVehicles) bodies.Add(vehicle, vehicle.GetComponent<BoxCollider>());
+        }
+
+        // Keeps `percent` of the background fleet in play. The choice is a fixed permutation, so a
+        // given percentage always parks the same vehicles and rides stay comparable. Curb vehicles
+        // are event props and always stay.
+        internal void ApplyBackgroundTraffic(int percent)
+        {
+            var order = Enumerable.Range(0, vehicles.Length).ToArray();
+            var random = new System.Random(20261212);
+            for (int i = order.Length - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+            int keep = Mathf.RoundToInt(vehicles.Length * Mathf.Clamp(percent, 30, 100) / 100f);
+            for (int rank = 0; rank < order.Length; rank++)
+            {
+                var vehicle = vehicles[order[rank]];
+                if (vehicle && vehicle.gameObject.activeSelf != rank < keep) vehicle.gameObject.SetActive(rank < keep);
+            }
         }
 
         internal float FreeDistance(CityTrafficVehicle vehicle)

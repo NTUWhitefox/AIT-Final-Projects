@@ -179,6 +179,8 @@ public static class DistrictPilotRideReplay
         bool mixed = arguments.Contains("-pilotMixed");
         bool blind = arguments.Contains("-pilotBlindSpot");
         bool rolling = arguments.Contains("-pilotRolling");
+        int trafficArgument = Array.IndexOf(arguments, "-pilotTraffic");
+        if (trafficArgument >= 0) ride.Settings.backgroundTrafficPercent = int.Parse(arguments[trafficArgument + 1]);
         var fleet = curb || mixed ? traffic.vehicles.Concat(traffic.curbVehicles).ToArray() : traffic.vehicles;
         var normal = new System.Collections.Generic.HashSet<string>();
         var continued = new System.Collections.Generic.HashSet<string>();

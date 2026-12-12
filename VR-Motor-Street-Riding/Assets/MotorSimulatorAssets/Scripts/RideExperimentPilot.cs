@@ -158,9 +158,10 @@ namespace AIT.Riding
             crossing = MixedEnabled && traffic && traffic.cornerPedestrian && traffic.cornerCrossings.Length > 0
                 ? new RidePilotCornerCrossing(session, traffic) : null;
             blindSpot = (MixedEnabled || BlindSpotEnabled) && CanUseLeadBrake ? new RidePilotBlindSpot(session, traffic) : null;
+            if (traffic) traffic.ApplyBackgroundTraffic(session.Settings.backgroundTrafficPercent);
             var plan = UsesRoute ? session.Navigation.Selected : null;
             string routeLength = UsesRoute ? FormattableString.Invariant($";planned_m={session.Navigation.Selected.Length:F1}") : "";
-            session.Emit("study_pilot_start", $"{Info};max_active_s={LimitSeconds};debug={DebugEnabled}{routeLength}");
+            session.Emit("study_pilot_start", $"{Info};max_active_s={LimitSeconds};debug={DebugEnabled};background_traffic={session.Settings.backgroundTrafficPercent}{routeLength}");
             LogRiderDynamics();
             leadBrake?.Start(run, LimitSeconds, MixedEnabled, curbMerge);
             curbMerge?.Start(run, plan, MixedEnabled, UsesRoute && session.Navigation.Rolling);
