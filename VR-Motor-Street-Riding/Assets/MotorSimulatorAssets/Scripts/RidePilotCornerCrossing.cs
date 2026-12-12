@@ -90,7 +90,7 @@ namespace AIT.Riding
         // so there it asks for a shorter straight run-up: 2 s at riding speed, not 4.
         static bool StraightApproach(RideNavigationPlan plan, RideHazardSite candidate, float at, bool rolling)
         {
-            float before = rolling ? 13 : 25, after = rolling ? 8 : 12;
+            float before = rolling ? 18 : 25, after = rolling ? 8 : 12;
             foreach (var turn in plan.Decisions)
                 if (turn.turn != 0 && turn.distance >= at - before && turn.distance <= at + after) return false;
             var line = plan.Line;
@@ -121,6 +121,7 @@ namespace AIT.Riding
                 var delta = candidate.conflict - ride.Model.position;
                 float gap = Vector3.Dot(delta, candidate.approach);
                 if (gap < 7 || gap > 29 || Vector3.Dot(forward, candidate.approach) < .90f ||
+                    rollingRoute && Mathf.Abs(ride.Model.yawRate) > .15f ||
                     Mathf.Abs(Vector3.Dot(delta, CityRoadNetwork.Right(candidate.approach))) > 2.45f) continue;
                 screened++;
                 if (!FindLaunch(candidate, out float initial, out float candidateSpeed, out var actualPath, out float across))
@@ -427,7 +428,11 @@ namespace AIT.Riding
         CrossingForecast Forecast(RideHazardSite candidate, NavigationLine pathLine, float pace, float start, bool lookForReveal, out float contact)
         {
             float visibleAt = lookForReveal ? -1 : 0;
-            float hardSpeed = ride.Model.speed, hardTravel = 0;
+            // A rider pulling away from a corner is faster by the time they react: the braking
+            // forecast uses the speed they will have then. The continuing path keeps the current
+            // speed, since a faster assumption there turns a real meeting into a predicted close pass.
+            float riderSpeed = ride.Model.speed + Mathf.Max(0, ride.Model.acceleration) * .9f;
+            float hardSpeed = riderSpeed, hardTravel = 0;
             float radius = ContactRadius + .07f;
             float closePass = -1;
             contact = -1;
