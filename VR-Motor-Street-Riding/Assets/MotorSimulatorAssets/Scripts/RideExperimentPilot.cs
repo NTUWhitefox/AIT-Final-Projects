@@ -260,7 +260,7 @@ namespace AIT.Riding
         {
             var s = session.Settings;
             session.Emit("study_rider_dynamics", FormattableString.Invariant(
-                $"{Info};active_s={ActiveSeconds:F3};input_source={s.inputSource};speed_cap_kph={Mathf.Min(s.maximumSpeedKph, session.StageSpeedCapKph):F2};acceleration_mps2={s.acceleration:F3};fixed_step_s={Time.fixedDeltaTime:F5};{PlanarScooterModel.StudyBrakeParameters(s)}"));
+                $"{Info};active_s={ActiveSeconds:F3};input_source={s.inputSource};speed_cap_kph={Mathf.Min(s.maximumSpeedKph, session.StageSpeedCapKph):F2};acceleration_mps2={s.acceleration:F3};full_torque_kph={s.fullTorqueSpeedKph:F1};governor_s={PlanarScooterModel.GovernorSeconds:F2};{PicoSerialRideInput.MappingParameters(s)};fixed_step_s={Time.fixedDeltaTime:F5};{PlanarScooterModel.StudyBrakeParameters(s)}"));
         }
 
         internal void Interrupted()

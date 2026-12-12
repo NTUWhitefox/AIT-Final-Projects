@@ -12,6 +12,8 @@ namespace AIT.Riding
         // Hardware adapters set this when a NEW sensor sample arrives, using
         // Time.realtimeSinceStartup. Re-reading cached data must not refresh it.
         public float sampleTime;
+        // Steering is a measured handlebar position (skip the stick/key slew limit).
+        public bool directSteering;
         public bool connected, pausePressed, stopHeld, recenterPressed, stagePressed, comfortPressed;
     }
 
@@ -33,6 +35,20 @@ namespace AIT.Riding
         public float SignedSpeed { private get; set; }
         bool wasPause, wasRecenter, wasStage, wasComfort;
         RideInputSource lastSource;
+        PicoSerialRideInput pico;
+
+        public bool HasPico => pico;
+        // Created on first use; becomes the external provider unless one was assigned in the scene.
+        public PicoSerialRideInput Pico
+        {
+            get
+            {
+                if (!pico) pico = GetComponent<PicoSerialRideInput>();
+                if (!pico) pico = gameObject.AddComponent<PicoSerialRideInput>();
+                pico.settings = settings;
+                return pico;
+            }
+        }
 
         static float Axis(InputDevice d, UnityEngine.XR.InputFeatureUsage<float> usage)
             => d.TryGetFeatureValue(usage, out float v) ? v : 0;
@@ -99,6 +115,8 @@ namespace AIT.Riding
                     }
                     break;
                 case RideInputSource.External:
+                    if (!externalProvider) externalProvider = Pico;
+                    if (externalProvider is PicoSerialRideInput handlebar) handlebar.Speed = SignedSpeed;
                     DeviceDescription = externalProvider ? externalProvider.GetType().Name : "No external provider";
                     if (externalProvider && externalProvider != this && externalProvider.isActiveAndEnabled)
                         return Validate(externalProvider.ReadInput());

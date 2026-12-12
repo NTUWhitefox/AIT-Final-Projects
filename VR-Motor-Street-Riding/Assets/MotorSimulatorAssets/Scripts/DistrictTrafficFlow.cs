@@ -34,6 +34,9 @@ namespace AIT.Riding
             foreach (var vehicle in allVehicles) bodies.Add(vehicle, vehicle.GetComponent<BoxCollider>());
         }
 
+        static readonly Unity.Profiling.ProfilerMarker CollectMarker = new("Traffic.CollectObstacles"),
+            SweepMarker = new("Traffic.ClearDistance");
+
         internal float FreeDistance(CityTrafficVehicle vehicle)
         {
             // An overtaker on a study pass line keeps its own corridor watch on the rider
@@ -180,6 +183,7 @@ namespace AIT.Riding
         float ClearDistance(CityTrafficVehicle vehicle, float start, float length, out DistrictPedestrianFlow.Walker blocker,
             CityTrafficTurn following = null, Footprint? outbound = null)
         {
+            using var marker = SweepMarker.Auto();
             blocker = null;
             if (obstacles.Count == 0) return length;
             var body = bodies[vehicle];
@@ -569,10 +573,81 @@ namespace AIT.Riding
             return new Footprint(player.position, Quaternion.Euler(0, player.yaw, 0), new Vector2(.39f, .99f), rider: true);
         }
 
+        // ---- Per-step obstacle snapshot ----
+        // Every vehicle queries the obstacle list each fixed step; rebuilding it read
+        // ~100 transforms per query (O(N²) engine calls, ~20 ms/frame in the 12/12
+        // profile). In FixedUpdate the rider (-50), hazards (-25) and pedestrian flow
+        // (-10) all move before the vehicles (0), so during the vehicle phase only
+        // vehicles move. The snapshot is built by the first vehicle of each step and
+        // each vehicle refreshes its own entry when it moves, so queries see exactly
+        // what a fresh rebuild would.
+        Footprint[] snapshotVehicles;
+        bool[] snapshotLive;
+        Dictionary<CityTrafficVehicle, int> vehicleSlots;
+        readonly List<Footprint> snapshotPeople = new();
+        readonly List<Footprint> snapshotLate = new();
+        Footprint snapshotRider;
+        double snapshotStep = -1;
+
+        bool SnapshotValid => Time.inFixedTimeStep && snapshotStep == Time.fixedTimeAsDouble;
+
+        internal void BeginVehicleStep()
+        {
+            if (!Time.inFixedTimeStep || SnapshotValid) return;
+            if (vehicleSlots == null)
+            {
+                vehicleSlots = new Dictionary<CityTrafficVehicle, int>(allVehicles.Length);
+                for (int i = 0; i < allVehicles.Length; i++) vehicleSlots[allVehicles[i]] = i;
+                snapshotVehicles = new Footprint[allVehicles.Length];
+                snapshotLive = new bool[allVehicles.Length];
+            }
+            for (int i = 0; i < allVehicles.Length; i++) StoreVehicle(i);
+            snapshotPeople.Clear();
+            snapshotLate.Clear();
+            foreach (var actor in pedestrians)
+                if (actor.isActiveAndEnabled) snapshotPeople.Add(PedestrianBox(actor.transform.position));
+            if (walking)
+                foreach (var walker in walking.walkers)
+                    if (walker.body && walker.body.gameObject.activeInHierarchy) snapshotPeople.Add(PedestrianBox(walker.body.position, walker));
+            if (hazards && hazards.Available)
+                foreach (var site in hazards.sites)
+                    if (site.actor.isActiveAndEnabled)
+                        snapshotPeople.Add(HazardBox(site.actor, site.actor.transform.position, site.actor.transform.rotation));
+            snapshotRider = RiderBox();
+            if (cornerPedestrian && cornerPedestrian.isActiveAndEnabled)
+                snapshotLate.Add(HazardBox(cornerPedestrian, cornerPedestrian.transform.position, cornerPedestrian.transform.rotation));
+            snapshotStep = Time.fixedTimeAsDouble;
+        }
+
+        internal void VehicleMoved(CityTrafficVehicle vehicle)
+        {
+            if (SnapshotValid && vehicleSlots.TryGetValue(vehicle, out int slot)) StoreVehicle(slot);
+        }
+
+        void StoreVehicle(int slot)
+        {
+            var vehicle = allVehicles[slot];
+            snapshotLive[slot] = vehicle && vehicle.isActiveAndEnabled;
+            if (!snapshotLive[slot]) return;
+            var pose = vehicle.transform;
+            snapshotVehicles[slot] = VehicleBox(bodies[vehicle], pose.position, pose.rotation, 0, vehicle);
+        }
+
         void CollectObstacles(CityTrafficVehicle exceptVehicle, CityPedestrian exceptActor,
             RideHazardActor exceptHazard = null, bool includeRider = true)
         {
+            using var marker = CollectMarker.Auto();
             obstacles.Clear();
+            if (exceptActor == null && exceptHazard == null && SnapshotValid)
+            {
+                // Same entries, in the same order, as the rebuild below.
+                for (int i = 0; i < snapshotVehicles.Length; i++)
+                    if (snapshotLive[i] && allVehicles[i] != exceptVehicle) obstacles.Add(snapshotVehicles[i]);
+                obstacles.AddRange(snapshotPeople);
+                if (includeRider) obstacles.Add(snapshotRider);
+                obstacles.AddRange(snapshotLate);
+                return;
+            }
             foreach (var vehicle in allVehicles)
             {
                 if (vehicle == exceptVehicle || !vehicle.isActiveAndEnabled) continue;

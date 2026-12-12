@@ -23,6 +23,8 @@ namespace AIT.Riding
         public RideTestSettings Settings { get; private set; }
         public RideDisplay Display { get; private set; }
         public RideSetupUI SetupUI { get; private set; }
+        // Handlebar vibration cues (Pico PAT patterns); see RideHaptics.Cue.
+        public RideHaptics Haptics { get; private set; }
         public RideNavigationTrial Navigation { get; private set; }
         public RideHazardEvents Hazards { get; private set; }
         internal RideExperimentPilot Pilot { get; private set; }
@@ -60,6 +62,9 @@ namespace AIT.Riding
             Display = gameObject.AddComponent<RideDisplay>();
             Display.Configure(this, RideLaunchRequest.Mode);
             SetupUI = gameObject.AddComponent<RideSetupUI>();
+            Haptics = gameObject.AddComponent<RideHaptics>();
+            Haptics.Configure(this);
+            gameObject.AddComponent<RideHapticTriggers>().Configure(this);
             if (districtMap && districtMap.mapTexture && Display.Mode == RideDisplayMode.Desktop) districtMap.Configure(this);
             Navigation = GetComponent<RideNavigationTrial>();
             if (Navigation) Navigation.Configure(this);
@@ -122,8 +127,11 @@ namespace AIT.Riding
         {
             previousPosition = Model.position; previousYaw = Model.yaw;
             if (!Running) return;
-            if (Time.realtimeSinceStartup - inputSampleTime > Settings.inputTimeoutSeconds ||
-                inputSampleTime > Time.realtimeSinceStartup + 0.05f)
+            // The external handlebar rides through dropouts itself (holds the last
+            // reading, releases throttle); a stale sample must not pause the ride.
+            bool staleSample = Settings.inputSource != RideInputSource.External &&
+                Time.realtimeSinceStartup - inputSampleTime > Settings.inputTimeoutSeconds;
+            if (staleSample || inputSampleTime > Time.realtimeSinceStartup + 0.05f)
             { Pause("Input sample timed out"); return; }
             Vector3 before = Model.position;
             float previousSpeed = Model.speed;
@@ -158,6 +166,12 @@ namespace AIT.Riding
             {
                 Model.position = contacts.MoveAwayFromWall(roadNetwork, Model.position, dt);
                 if (!atWall) contacts.ReleaseWall(roadNetwork, Model.position, dt);
+                float yaw = Model.yaw;
+                Model.position = contacts.WallAssist(roadNetwork, Model.position, ref yaw, CurrentInput, Model.speed, dt, out bool assistStarted);
+                Model.yaw = yaw;
+                if (assistStarted)
+                    Emit("wall_assist", FormattableString.Invariant(
+                        $"x={Model.position.x:F2};z={Model.position.z:F2};yaw_deg={Model.yaw:F1};speed_mps={Model.speed:F2};active_s={Pilot.ActiveSeconds:F3}"));
             }
             contacts.ReleaseSeparated(Model.position, dt);
             return travelled;

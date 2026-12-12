@@ -90,6 +90,58 @@ namespace AIT.Riding
             return target;
         }
 
+        // ---- Wall assist ----
+        // Pressing the throttle into the drivable-area edge at low speed used to
+        // pin the scooter: each contact scaled speed to ~0, and with no speed the
+        // kinematic model cannot yaw away. While the rider keeps the throttle on,
+        // turn the heading toward the wall direction the scooter already leans
+        // toward and ease it along and off the wall, ramping in over AssistRamp.
+        const float AssistRamp = .4f, AssistSlide = 1.2f, AssistAway = .45f, AssistTurn = 55, AssistMaxSpeed = 2.5f;
+        const float WallProbe = .45f, AssistExitAngle = .3f;
+        float assist;
+
+        internal Vector3 WallAssist(CityRoadNetwork road, Vector3 position, ref float yaw, RideInputFrame input, float speed,
+            float dt, out bool started)
+        {
+            started = false;
+            const float radius = RideTestSession.VehicleCollisionRadius;
+            var forward = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+            bool pushing = input.throttle > .1f && input.brake < .05f && speed >= 0 && speed < AssistMaxSpeed &&
+                !road.IsDrivable(position + forward * WallProbe, radius);
+            if (!pushing) { assist = 0; return position; }
+
+            // The open side is the mean of the probe directions that are still drivable.
+            Vector3 open = Vector3.zero;
+            for (int i = 0; i < 16; i++)
+            {
+                var direction = Quaternion.Euler(0, i * 22.5f, 0) * Vector3.forward;
+                if (road.IsDrivable(position + direction * WallProbe, radius)) open += direction;
+            }
+            if (open.sqrMagnitude < .01f) { assist = 0; return position; } // boxed in: leave it to reverse
+            var normal = open.normalized;
+            var tangent = Vector3.Cross(Vector3.up, normal);
+            float side = Vector3.Dot(forward, tangent);
+            if (Mathf.Abs(side) < .1f)
+            {
+                // Nearly head-on: follow the rider's steering, else the side with more room.
+                var right = Vector3.Cross(Vector3.up, forward);
+                side = Mathf.Abs(input.steering) > .05f ? input.steering * Vector3.Dot(right, tangent)
+                    : road.IsDrivable(position + tangent * 1.5f, radius) ? 1 : -1;
+            }
+            var slide = tangent * Mathf.Sign(side);
+
+            started = assist <= 0;
+            assist = Mathf.MoveTowards(assist, 1, dt / AssistRamp);
+            float strength = assist * Mathf.Clamp01(input.throttle);
+            var exit = (slide + normal * AssistExitAngle).normalized;
+            yaw = Mathf.Repeat(Mathf.MoveTowardsAngle(yaw, Quaternion.LookRotation(exit).eulerAngles.y, AssistTurn * strength * dt), 360);
+
+            var target = position + (slide * AssistSlide + normal * AssistAway) * (strength * dt);
+            if (road.IsDrivable(target, radius) && ClearSweep(position, target)) return target;
+            target = position + normal * (AssistAway * strength * dt);
+            return road.IsDrivable(target, radius) && ClearSweep(position, target) ? target : position;
+        }
+
         internal Vector3 StopAtObstacle(Vector3 start, Vector3 proposed, out Collider obstacle)
         {
             var delta = proposed - start;
@@ -122,6 +174,7 @@ namespace AIT.Riding
             touchingWall = false;
             wallClearTime = 0;
             wallCorrection = Vector3.zero;
+            assist = 0;
         }
 
         static Component ContactObject(Collider collider)
