@@ -36,7 +36,9 @@ namespace AIT.Riding
 
         internal float FreeDistance(CityTrafficVehicle vehicle)
         {
-            CollectObstacles(vehicle, null);
+            // An overtaker on a study pass line keeps its own corridor watch on the rider
+            // (RidePilotBlindSpot.Advance); here the rider would only make it queue behind.
+            CollectObstacles(vehicle, null, includeRider: !vehicle.StudyOvertaking);
             float horizon = Mathf.Max(7, vehicle.Speed * vehicle.Speed / (2 * vehicle.braking) +
                 vehicle.Speed * vehicle.followingTime + 4);
             float room = ClearDistance(vehicle, vehicle.Progress, horizon, out var walker);

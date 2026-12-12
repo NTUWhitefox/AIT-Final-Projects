@@ -335,7 +335,10 @@ internal static class DistrictTrafficBake
         var options = new List<(RideCurbMergeSite site, CityTrafficVehicle prefab, CityTrafficVehicle donor, float progress, DistrictPlacedObstacle parked)>();
         var carRoutes = flow.vehicles.Where(vehicle => vehicle.wheelbase > 2).ToArray();
         var outer = lanes.Where(lane => lane.bike && lane.number == lane.Count).ToArray();
-        int examined = 0, nearMark = 0, raisedSidewalk = 0, blockedLane = 0, blockedAtRest = 0, linked = 0, obstructed = 0;
+        const float SceneryClearance = .45f;
+        var sceneryNotes = new List<string>();
+        var clearance = new Dictionary<string, string>();
+        int examined = 0, nearMark = 0, raisedSidewalk = 0, insideScenery = 0, blockedLane = 0, blockedAtRest = 0, linked = 0, obstructed = 0;
         var blockedSites = new Dictionary<string, HashSet<string>>();
         var approachRoom = new Dictionary<string, float>();
         var scannedScooter = new HashSet<Lane>();
@@ -484,15 +487,16 @@ internal static class DistrictTrafficBake
         File.WriteAllLines("Personal/DistrictAuthoring/curb-merge-sites.txt",
             new[] {
                 $"{actors.Count} sites from {options.Count} candidates across the district.",
-                $"Examined {examined}, near markings {nearMark}, raised sidewalks {raisedSidewalk}, lane conflicts {blockedLane}, parked footprint obstructions {blockedAtRest}, connected paths {linked}, obstructed paths {obstructed}."
+                $"Examined {examined}, near markings {nearMark}, raised sidewalks {raisedSidewalk}, authored cars too close to scenery {insideScenery}, lane conflicts {blockedLane}, parked footprint obstructions {blockedAtRest}, connected paths {linked}, obstructed paths {obstructed}."
             }
             .Concat(trials.Select((plan, index) => $"Route {(char)('A' + index)} · " + string.Join(", ", selected.Select(option =>
                 (option.site.id, at: plan.FindDirectedStation(option.site.conflict, option.site.approach, 2.1f)))
                 .Where(site => site.at >= 0).OrderBy(site => site.at).Select(site => $"{site.id} at {site.at:F0}m"))))
             .Concat(options.Select(option => FormattableString.Invariant(
-                $"{(selected.Contains(option) ? "selected" : "spare")} · {option.site.id} · {option.site.road} · {option.site.path[0].x:F1},{option.site.path[0].z:F1} · continuation {option.donor.name}")))
+                $"{(selected.Contains(option) ? "selected" : "spare")} · {option.site.id} · {option.site.road} · {option.site.path[0].x:F1},{option.site.path[0].z:F1} · continuation {option.donor.name}{(clearance.TryGetValue(option.site.id, out var near) ? " · " + near : "")}")))
             .Concat(blockedSites.OrderByDescending(pair => pair.Value.Count)
-                .Select(pair => $"Obstacle {pair.Key} blocked {pair.Value.Count} distinct curb stations.")));
+                .Select(pair => $"Obstacle {pair.Key} blocked {pair.Value.Count} distinct curb stations."))
+            .Concat(sceneryNotes));
 
         void NoteBlocker(string obstacle, string station)
         {
@@ -522,13 +526,23 @@ internal static class DistrictTrafficBake
             var area = new Rect(new Vector2(point.x, point.z) - Vector2.one * 22, Vector2.one * 44);
             var nearby = obstacles.Where(item => item != parked && item.bounds.Overlaps(area))
                 .Select(item => (id: item.placement.id, envelope: new Envelope(item))).ToArray();
-            var parkedSweep = new Envelope(point + forward * prefab.rearAxleZ, forward, body, .12f);
+            // Building footprints exclude facade details (steps, awnings, pilasters), so a
+            // parked body needs clear air around the footprint, not merely no overlap.
+            var parkedSweep = new Envelope(point + forward * prefab.rearAxleZ, forward, body, SceneryClearance);
             foreach (var (obstacle, footprint) in nearby)
             {
                 if (!parkedSweep.Intersects(footprint)) continue;
-                blockedAtRest++;
+                if (parked != null) insideScenery++; else blockedAtRest++;
                 NoteBlocker(obstacle, id);
+                if (parked != null) sceneryNotes.Add($"authored {id} dropped: within {SceneryClearance:F2} m of {obstacle}");
                 return false;
+            }
+            // Record how close the parked body comes to scenery, so a site that sits
+            // tight against a wall can be found from the report.
+            {
+                var grown = new Envelope(point + forward * prefab.rearAxleZ, forward, body, SceneryClearance + .3f);
+                var tight = nearby.FirstOrDefault(item => grown.Intersects(item.envelope));
+                if (tight.id != null) clearance[id] = $"within {SceneryClearance + .3f:F2} m of {tight.id}";
             }
             foreach (var (path, carBody) in carBodies)
                 for (int i = 1; i < path.Length; i++)

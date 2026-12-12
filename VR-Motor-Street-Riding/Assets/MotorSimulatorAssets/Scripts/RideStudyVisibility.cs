@@ -16,6 +16,8 @@ namespace AIT.Riding
     {
         const float RayShortening = .55f;
         const float SolidRunMetres = 1.6f;
+        const float MirrorFarMetres = 24f;
+        const float RearFarMetres = 24f, FrontFarMetres = 45f;
         static readonly RaycastHit[] hits = new RaycastHit[16];
         static readonly Vector3[] samples = new Vector3[9];
 
@@ -25,13 +27,22 @@ namespace AIT.Riding
             var model = ride.Model;
             Vector3 eye = Eye(ride);
             Vector3 eyeOffset = eye - model.position;
+            // A scooter that far away is a few pixels even to a rider looking straight at it;
+            // the rear limit is shorter because the rider rarely looks back at all.
+            Vector3 offset = position - model.position;
+            float along = Vector3.Dot(offset, model.Forward);
+            float range = offset.magnitude;
+            if (range > (along < 0 ? RearFarMetres : FrontFarMetres)) return true;
             Fill(position, heading, halfWidth, halfLength);
             if (!HiddenFrom(ride, map, eye)) return false;
             if (lookAheadSeconds > 0 && model.speed > .5f &&
                 !HiddenFrom(ride, map, model.ProjectTravel(model.speed * lookAheadSeconds) + eyeOffset)) return false;
+            // A mirror shows a scooter far behind as a few pixels; beyond MirrorFarMetres it
+            // may appear in the mirror image without being noticed.
             if (ride.Settings.mirrorsEnabled && mirrors != null)
                 foreach (var mirror in mirrors)
                     if (mirror && mirror.isActiveAndEnabled && mirror.mirrorCamera &&
+                        (position - mirror.mirrorCamera.transform.position).sqrMagnitude < MirrorFarMetres * MirrorFarMetres &&
                         InMirrorView(mirror.mirrorCamera, position) && !HiddenFrom(ride, map, mirror.mirrorCamera.transform.position))
                         return false;
             return true;
@@ -81,12 +92,15 @@ namespace AIT.Riding
                 return true;
             }
             if (!map || map.cells == null) return false;
-            float step = DistrictWalkMap.CellSize * .8f;
+            // The walk surface marks sidewalks and crossings only; the carriageway itself is
+            // not walkable, so a cell counts as solid only when it is off the road as well.
+            var road = ride.roadNetwork;
+            const float step = .35f;
             float solid = 0;
             for (float along = .8f; along <= length; along += step)
             {
                 var sample = eye + direction * along;
-                if (map.Surface(sample) == 0)
+                if (map.Surface(sample) == 0 && !(road && road.IsDrivable(sample)))
                 {
                     solid += step;
                     if (solid >= SolidRunMetres) return true;

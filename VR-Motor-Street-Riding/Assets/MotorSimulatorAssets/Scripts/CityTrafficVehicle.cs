@@ -57,7 +57,7 @@ namespace AIT.Riding
         float studyBrakeSpeed = float.PositiveInfinity;
         float studyCruiseSpeed = float.PositiveInfinity;
         float studyBrakeRate;
-        float studyPassStart, studyPassOffset, studyPassHold, studyClearedJunctionUntil;
+        float studyPassStart, studyPassOffset, studyPassTargetOffset, studyPassHold, studyClearedJunctionUntil;
         const float StudyPassTransition = 6f;
         internal bool StudyOvertaking { get; private set; }
         internal bool HasStudyCruise => !float.IsPositiveInfinity(studyCruiseSpeed);
@@ -67,6 +67,7 @@ namespace AIT.Riding
         CityTrafficTurn reservedTurn;
         float reservedStop;
         float trafficRoom;
+        internal float TravelRoom => trafficRoom;
         internal bool AdvancingThrough(CityTrafficTurn turn)
         {
             if (reservedTurn == null || Progress <= reservedStop + .55f || Speed <= 1.1f) return false;
@@ -285,13 +286,30 @@ namespace AIT.Riding
         internal void SetStudyPass(float start, float offset, float hold)
         {
             studyPassStart = start;
-            studyPassOffset = Mathf.Abs(offset) < .06f ? 0 : offset;
+            studyPassOffset = studyPassTargetOffset = Mathf.Abs(offset) < .06f ? 0 : offset;
             studyPassHold = hold;
         }
 
-        internal bool StudyPassFitsRoad(CityRoadNetwork road)
+        internal float StudyPassOffset => studyPassTargetOffset;
+
+        // Widen or narrow the passing line gradually while the pass is under way.
+        internal void AdjustStudyPass(float offset)
+        {
+            if (studyPassOffset == 0) return;
+            studyPassTargetOffset = Mathf.Abs(offset) < .06f ? 0 : offset;
+        }
+
+        internal bool StudyPassFitsRoad(CityRoadNetwork road, float? offset = null)
         {
             if (!road || turns is not { Length: > 0 }) return false;
+            float keep = studyPassOffset;
+            if (offset.HasValue) studyPassOffset = offset.Value;
+            try { return StudyPassFits(road); }
+            finally { studyPassOffset = keep; }
+        }
+
+        bool StudyPassFits(CityRoadNetwork road)
+        {
             if (studyPassOffset == 0) return true;
             SampleRoute(studyPassStart, out _, out float initialYaw, out _);
             float length = studyPassHold + 2 * StudyPassTransition;
@@ -374,6 +392,24 @@ namespace AIT.Riding
             Lamps(false, 0);
         }
 
+        // A run-in that starts behind a junction the rider has already crossed follows the
+        // rider through it the way a following scooter does, instead of stopping at the line.
+        // Every signal or junction whose stop line lies between here and `progress` is cleared
+        // through to its exit, so the actor is never caught past a line it did not reserve.
+        internal void StudyClearJunctionsUntil(float progress)
+        {
+            if (turns is not { Length: > 0 } || Length <= 0) return;
+            float cleared = studyClearedJunctionUntil;
+            for (float lap = Mathf.Floor(Progress / Length) * Length; lap <= progress; lap += Length)
+                foreach (var turn in turns)
+                {
+                    if (!turn.signal && !turn.junction) continue;
+                    float stop = lap + turn.stop;
+                    if (stop >= Progress - .5f && stop <= progress) cleared = Mathf.Max(cleared, lap + turn.clear + .01f);
+                }
+            studyClearedJunctionUntil = cleared;
+        }
+
         internal void ClearStudyCruise() => studyCruiseSpeed = float.PositiveInfinity;
         internal void SetStudyCruise(float speed) => studyCruiseSpeed = speed;
         internal void HoldStudyCruise() => studyCruiseSpeed = Speed;
@@ -410,6 +446,8 @@ namespace AIT.Riding
             previousRotation = transform.rotation;
             if (session && !session.Running) return;
             if ((reserved || reservedSignal) && Progress > releaseAt) ReleaseReservation();
+            if (studyPassOffset != 0 && studyPassTargetOffset != 0 && studyPassOffset != studyPassTargetOffset)
+                studyPassOffset = Mathf.MoveTowards(studyPassOffset, studyPassTargetOffset, 1.8f * Time.fixedDeltaTime);
             var turn = NextTurn(Mathf.Max(Progress, studyClearedJunctionUntil), out float lap, out int index);
             float usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
             trafficRoom = usable;
@@ -537,12 +575,14 @@ namespace AIT.Riding
 
         float PaceForBends(CityTrafficTurn turn, float lap, float progress, float target)
         {
+            // An overtaker on a study pass corners the way a hurried scooter does.
+            float cornerScale = StudyOvertaking ? 1.35f : 1, lateral = StudyOvertaking ? 3.2f : 1.8f;
             if (turn.cornerSpeed > 0 && progress < lap + turn.end)
-                target = Mathf.Min(target, Mathf.Sqrt(turn.cornerSpeed * turn.cornerSpeed + 2 * braking * Mathf.Max(0, lap + turn.start - progress)));
+                target = Mathf.Min(target, Mathf.Sqrt(turn.cornerSpeed * cornerScale * turn.cornerSpeed * cornerScale + 2 * braking * Mathf.Max(0, lap + turn.start - progress)));
             for (float d = 0; d <= 22; d += 1)
             {
                 Sample(progress + d, out _, out _, out float c);
-                if (Mathf.Abs(c) > .001f) target = Mathf.Min(target, Mathf.Sqrt(1.8f / Mathf.Abs(c) + 2 * braking * d));
+                if (Mathf.Abs(c) > .001f) target = Mathf.Min(target, Mathf.Sqrt(lateral / Mathf.Abs(c) + 2 * braking * d));
             }
             return target;
         }

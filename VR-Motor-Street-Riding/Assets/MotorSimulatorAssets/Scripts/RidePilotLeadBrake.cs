@@ -171,7 +171,7 @@ namespace AIT.Riding
                 float halfWidth = ApproachWidth(box) + (prepared ? .2f : 0);
                 if (gap <= 0 || gap > farthest + 8 || Mathf.Abs(Vector3.Dot(separation, laneSide)) > halfWidth ||
                     Mathf.Abs(Vector3.Dot(separation - forward * Mathf.Min(4, gap), laneSide)) > halfWidth + .2f) continue;
-                float leadMinimumSpeed = prepared ? Mathf.Max(4.5f, riderSpeed - 1.5f) : 3.2f;
+                float leadMinimumSpeed = staged ? 4f : prepared ? Mathf.Max(4.5f, riderSpeed - 1.5f) : 3.2f;
                 if (vehicle.Speed < (mayRehearse && !mixedTrial ? 1.45f : leadMinimumSpeed))
                 {
                     result = Later(result, SearchResult.LeadSpeed);
@@ -193,7 +193,10 @@ namespace AIT.Riding
                     continue;
                 }
                 bool mayCalibrate = !startingBrake && riderSpeed >= minimumSpeed && vehicle.Speed >= leadMinimumSpeed;
-                bool inWindow = mayCalibrate && gap >= hardGap && gap <= Mathf.Min(farthest, lightGap);
+                // Ordinary traffic must be followed at a plausible headway before it may brake;
+                // a fed-in lead is placed at its gap on purpose.
+                bool plausibleHeadway = staged || gap >= Mathf.Max(5.5f, riderSpeed * .9f);
+                bool inWindow = mayCalibrate && plausibleHeadway && gap >= hardGap && gap <= Mathf.Min(farthest, lightGap);
                 // Give the rider one practice exposure if safe following has prevented a measured conflict.
                 bool rehearsal = mayRehearse && gap <= Mathf.Clamp(riderSpeed * 2.35f, 7, 13);
                 if (!inWindow && rehearsal)

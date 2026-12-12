@@ -14,7 +14,7 @@ namespace AIT.Riding
     {
         internal const float StraightRoadMetres = 40;
         const float MaximumStudyRoadMetres = 65;
-        const float FeedStraightMetres = 40;
+        const float FeedStraightMetres = 22;
         static readonly float[] ExitStations = { 2f, 3.5f, 6.5f, 9.5f, 12.5f, 15.5f };
         static readonly float[] FeedGaps = { 9, 11, 13 };
         static readonly float[] UpstreamSteps = { 8, 11, 14, 18, 22, 27, 33, 40 };
@@ -35,6 +35,7 @@ namespace AIT.Riding
         readonly HashSet<CityTrafficVehicle> staged = new();
         readonly Dictionary<RideNavigationDecision, Site[]> sites = new();
         readonly Dictionary<RideNavigationDecision, double> feedTried = new();
+        readonly Dictionary<string, int> feedMisses = new();
         RideNavigationPlan plan;
         NavigationLine approachLine;
         RideNavigationDecision upcoming;
@@ -57,7 +58,10 @@ namespace AIT.Riding
         internal string Status => actor ? allowBrake ? "觀察前方安排的車" : "前方有一般前車" : "等待可安排前車的路段";
         internal int PlacedCount => staged.Count;
         internal bool HasCandidate => actor && CanBrake(actor);
-        internal string Summary => $"turns_considered={turnsConsidered};staged={PlacedCount};side_street_feeds={feeds};visible_or_near_sites={hiddenSites};occupied_sites={blockedSites};unavailable_sites={unmatchedSites}";
+        internal string Summary => $"turns_considered={turnsConsidered};staged={PlacedCount};side_street_feeds={feeds};visible_or_near_sites={hiddenSites};occupied_sites={blockedSites};unavailable_sites={unmatchedSites}" +
+            string.Concat(feedMisses.Select(pair => $";{pair.Key}={pair.Value}"));
+
+        void FeedMiss(string reason) => feedMisses[reason] = feedMisses.GetValueOrDefault(reason) + 1;
 
         internal void Step(double elapsed, bool mayPlace, bool needEvents)
         {
@@ -128,7 +132,7 @@ namespace AIT.Riding
                     turn.outgoingStart + site.Offset + leadTravel + cruise * runoutSeconds) == true) continue;
                 if (!candidate.CanStage || staged.Contains(candidate) ||
                     (candidate.transform.position - ride.Model.position).sqrMagnitude < 32 * 32) continue;
-                if ((site.Position - ride.Model.position).sqrMagnitude < 18 || !Hidden(candidate, site.Position, site.Heading) ||
+                if ((site.Position - ride.Model.position).sqrMagnitude < 12 * 12 || !Hidden(candidate, site.Position, site.Heading) ||
                     !Hidden(candidate, candidate.transform.position, candidate.transform.forward))
                 {
                     hiddenSites++;
@@ -178,23 +182,30 @@ namespace AIT.Riding
                 if (decision.turn != 0 || ahead < 10 || ahead > 75) continue;
                 if (feedTried.TryGetValue(decision, out double tried) && elapsed - tried < 2.5) continue;
                 feedTried[decision] = elapsed;
+                FeedMiss("feed_junctions");
                 float station = decision.outgoingStart + 2.5f;
-                if (station + FeedStraightMetres > line.Length || curb?.Reserves(route, station - 4, station + FeedStraightMetres) == true) continue;
+                if (station + FeedStraightMetres > line.Length || curb?.Reserves(route, station - 4, station + FeedStraightMetres) == true)
+                {
+                    FeedMiss("feed_road_short_or_reserved");
+                    continue;
+                }
                 var point = line.At(station);
                 var forward = (line.At(station + 1) - point).normalized;
                 float riderArrival = (station - from) / rider.speed;
+                int candidates = 0;
                 foreach (var car in traffic.StudyLeadsAt(point))
                 {
                     if (!car || staged.Contains(car) || !car.CanStage ||
                         (car.transform.position - rider.position).sqrMagnitude < 30 * 30 ||
-                        !car.FindStudyProgress(point, forward, out float progress) ||
-                        !Hidden(car, car.transform.position, car.transform.forward)) continue;
+                        !car.FindStudyProgress(point, forward, out float progress)) continue;
+                    candidates++;
+                    if (!Hidden(car, car.transform.position, car.transform.forward)) { FeedMiss("feed_car_in_view"); continue; }
                     float clear = car.StudyRoadLength(progress, line, station, Mathf.Min(MaximumStudyRoadMetres, line.Length - station));
-                    if (clear < FeedStraightMetres) continue;
+                    if (clear < FeedStraightMetres) { FeedMiss("feed_clear_short"); FeedMiss(clear < 6 ? "feed_clear_lt6" : clear < 12 ? "feed_clear_6_12" : "feed_clear_12_22"); continue; }
                     float gap = FeedGaps[random.Next(FeedGaps.Length)];
                     // The car should pass the junction exit `gap` metres before the rider gets there.
                     float wanted = pace * .85f * (riderArrival - gap / pace);
-                    if (wanted < UpstreamSteps[0] - 1) continue;
+                    if (wanted < UpstreamSteps[0] - 1) { FeedMiss("feed_too_close"); continue; }
                     float bestError = float.PositiveInfinity;
                     float chosenUpstream = -1;
                     Vector3 chosenPoint = default;
@@ -215,7 +226,7 @@ namespace AIT.Riding
                         chosenUpstream = upstream;
                         chosenPoint = pose;
                     }
-                    if (chosenUpstream < 0) continue;
+                    if (chosenUpstream < 0) { FeedMiss("feed_no_hidden_start"); continue; }
                     actor = car;
                     plan = route;
                     approachLine = line;
@@ -234,6 +245,7 @@ namespace AIT.Riding
                         FormattableString.Invariant($"clear_ahead_m={clear:F1};pace_mps={pace:F2};gap_m={gap:F1};upstream_m={chosenUpstream:F1};rider_arrival_s={riderArrival:F2}"));
                     return;
                 }
+                if (candidates == 0) FeedMiss("feed_no_car_route");
             }
         }
 

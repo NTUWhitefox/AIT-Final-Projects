@@ -36,7 +36,9 @@ namespace AIT.Riding
         bool mirrorWasVisible;
         int steeringSide, presented, encounters;
         bool looked, entered, mirrorExposed, contact;
-        float closingPace, nearestGap;
+        float closingPace, nearestGap, joinProgress, baseShift, dueSeconds, startProgress, runInMetres;
+        bool joined;
+        double lastAdjustAt, nextTrace;
         string waitingStatus = "等待可行的轉向或換道";
 
         internal RidePilotBlindSpot(RideTestSession ride, DistrictTrafficFlow traffic)
@@ -232,10 +234,14 @@ namespace AIT.Riding
         const float MinimumMirrorSeconds = 2f;
         const float MinimumApproachSeconds = 2.5f;
         static readonly float[] RearGaps = { 10f, 12f, 14f };
-        static readonly float[] PassingOffsets = { 1.7f, 2.25f, 1.35f, 2.8f, 1.12f };
+        // Wider lines first: a rider preparing to turn drifts toward that side.
+        static readonly float[] PassingOffsets = { 2.25f, 2.8f, 1.7f, 1.35f, 1.12f };
         // How far back along the scooter's own route it may start, so that it is hidden
         // (behind the last corner, or in a side street) and rides into the mirror.
-        static readonly float[] UpstreamSteps = { 0, 5, 9, 14, 19, 25, 32, 40 };
+        static readonly float[] UpstreamSteps = { 0, 5, 9, 14, 19, 25, 32, 40, 48 };
+        const float LatestApproachSeconds = 7f;
+        const float MaximumPace = 16f;
+        const float MaximumClosing = 8f;
 
         bool TryPrepare(Intent prediction, double elapsed)
         {
@@ -255,10 +261,10 @@ namespace AIT.Riding
                 float lateral = Vector3.Dot(offset, right) * prediction.side;
                 if (gap is < MinimumRearGap or > 16 || lateral is < 1.1f or > 3.6f ||
                     Vector3.Dot(bike.transform.forward, rider.Forward) < .92f ||
-                    !Intercept(prediction, bike, bike.Progress, gap, out float pace, out _) ||
+                    !Intercept(prediction, bike, bike.Progress, gap, out float pace, out float runup) ||
                     Mathf.Abs(pace - bike.Speed) > 2.5f ||
                     !traffic.StudyOvertakeClear(bike, bike.Progress, 4)) continue;
-                Prepare(bike, sideMirror, prediction, elapsed, pace, false);
+                Prepare(bike, sideMirror, prediction, elapsed, pace, false, 0, runup / pace);
                 return true;
             }
 
@@ -308,12 +314,13 @@ namespace AIT.Riding
                         }
                         // It must come out of hiding early enough to sit in the mirror before the pass.
                         if (upstream > runup - (MinimumMirrorSeconds + .4f) * pace) { Miss("mirror_time"); continue; }
-                        bike.SetStudyPass(progress, shift, Mathf.Max(hold, runup - upstream + 1.5f));
+                        // The line is held well past the arrival point: the pass itself happens there.
+                        bike.SetStudyPass(progress, shift, Mathf.Max(hold, runup - upstream + 16));
                         if (!bike.StudyPassFitsRoad(ride.roadNetwork)) { Miss("passing_path_edge"); continue; }
-                        if (!traffic.StudyOvertakeClear(bike, start, Mathf.Min(runup, pace + 3.5f))) { Miss("passing_path_occupied"); continue; }
+                        if (!traffic.StudyOvertakeClear(bike, start, runup + 6)) { Miss("passing_path_occupied"); continue; }
                         bike.StageForStudy(start, pace);
                         Physics.SyncTransforms();
-                        Prepare(bike, sideMirror, prediction, elapsed, pace, true, upstream);
+                        Prepare(bike, sideMirror, prediction, elapsed, pace, true, upstream, runup / pace);
                         placed = true;
                         break;
                     }
@@ -325,6 +332,23 @@ namespace AIT.Riding
             return false;
         }
 
+        // Time the actor needs to cover `travel` metres from `progress` at `pace`, slowing
+        // for the bends on its route the way its driver does.
+        static float TravelSeconds(CityTrafficVehicle bike, float progress, float travel, float pace)
+        {
+            const float step = 2.5f;
+            float seconds = 0, speed = pace, gain = Mathf.Max(.8f, bike.acceleration);
+            for (float d = 0; d < travel; d += step)
+            {
+                float allowed = Mathf.Max(1.5f, bike.StudyOvertakePaceLimit(progress + d, pace));
+                float length = Mathf.Min(step, travel - d);
+                // Bends are braked for ahead of time; speed is regained at the driver's acceleration.
+                speed = allowed < speed ? allowed : Mathf.Min(allowed, Mathf.Sqrt(speed * speed + 2 * gain * length));
+                seconds += length / speed;
+            }
+            return seconds;
+        }
+
         bool HiddenPose(CityTrafficVehicle bike, Vector3 point, Vector3 heading)
         {
             var box = bike.GetComponent<BoxCollider>();
@@ -334,7 +358,7 @@ namespace AIT.Riding
 
         static bool Eligible(CityTrafficVehicle bike) => bike && bike.wheelbase < 1.9f && bike.CanStage && !bike.HasStudyCruise;
 
-        void Prepare(CityTrafficVehicle bike, RideMirror sideMirror, Intent prediction, double elapsed, float pace, bool placed, float upstream = 0)
+        void Prepare(CityTrafficVehicle bike, RideMirror sideMirror, Intent prediction, double elapsed, float pace, bool placed, float upstream, float plannedSeconds)
         {
             scooter = bike;
             mirror = sideMirror;
@@ -349,8 +373,17 @@ namespace AIT.Riding
             mirrorWasVisible = false;
             entered = looked = mirrorExposed = contact = false;
             nearestGap = Vector3.Distance(start, scooter.transform.position);
-            closingPace = Mathf.Clamp(pace - ride.Model.speed, 1.2f, 5f);
+            closingPace = Mathf.Clamp(pace - ride.Model.speed, 1.2f, MaximumClosing);
+            dueSeconds = plannedSeconds;
+            joinProgress = bike.Progress + upstream;
+            startProgress = bike.Progress;
+            runInMetres = upstream;
+            joined = upstream <= .01f;
+            baseShift = bike.StudyPassOffset;
+            lastAdjustAt = elapsed;
             bike.PaceStudyOvertake(pace);
+            // The rider is already past any junction between the start and the join point.
+            if (placed && upstream > .01f) bike.StudyClearJunctionsUntil(joinProgress + 2);
             encounters++;
             var offset = bike.transform.position - start;
             float headYaw = ride.headCamera
@@ -371,27 +404,32 @@ namespace AIT.Riding
             const int timeChoices = 13;
             int first = random.Next(timeChoices);
             float latest = prediction.guided
-                ? Mathf.Min(4.4f, (prediction.atExit - prediction.station - 1.5f) / speed)
-                : 4.4f;
+                ? Mathf.Min(LatestApproachSeconds, (prediction.atExit - prediction.station - 1.5f) / speed)
+                : LatestApproachSeconds;
             if (latest < MinimumApproachSeconds) return false;
             for (int choice = 0; choice < timeChoices; choice++)
             {
                 float t = Mathf.Lerp(MinimumApproachSeconds, latest, ((first + choice) % timeChoices) / (timeChoices - 1f));
+                // A rider takes the inside of a turn about two seconds before the junction, onto
+                // the passing line; the pass must be done before that, so the actor arrives early.
+                float arrive = t - (prediction.kind == Maneuver.Turn ? 2.5f : 0);
+                if (arrive < 1.6f) continue;
                 // Riders commonly take the inside of a turn before the lane-centre
                 // navigation line bends. Time the approach slightly earlier for turns.
-                var player = PlayerAt(prediction, speed, offset, t + (prediction.kind == Maneuver.Turn ? .24f : 0));
+                var player = PlayerAt(prediction, speed, offset, arrive + (prediction.kind == Maneuver.Turn ? .24f : 0));
                 bool turning = Vector3.Dot(player - rider.position, side) >= .85f;
                 Vector3 after = turning || prediction.kind != Maneuver.Turn ? player :
-                    PlayerAt(prediction, speed, offset, t + 1.25f);
+                    PlayerAt(prediction, speed, offset, arrive + 1.25f);
                 bool beforeTurn = !turning && prediction.kind == Maneuver.Turn &&
-                    Vector3.Dot(after - player, side) >= 1.25f;
+                    (Vector3.Dot(after - player, side) >= 1.25f ||
+                     Vector3.Dot(PlayerAt(prediction, speed, offset, t + .24f) - rider.position, side) >= .85f);
                 if (!turning && !beforeTurn) continue;
-                float matchedPace = (rearGap + Vector3.Dot(player - rider.position, rider.Forward)) / t;
+                float matchedPace = (rearGap + Vector3.Dot(player - rider.position, rider.Forward)) / arrive;
                 for (int refinement = -1; refinement <= 1; refinement++)
                 {
                     float candidatePace = matchedPace + refinement * .5f;
-                    if (candidatePace < speed + 1.15f || candidatePace > Mathf.Min(14.2f, speed + 5f)) continue;
-                    float travel = candidatePace * t;
+                    if (candidatePace < speed + 1.15f || candidatePace > Mathf.Min(MaximumPace, speed + MaximumClosing)) continue;
+                    float travel = candidatePace * arrive;
                     bike.Sample(progress + travel, out var axle, out float yaw, out _);
                     var rotation = Quaternion.Euler(0, yaw, 0);
                     var point = axle - rotation * Vector3.forward * bike.rearAxleZ;
@@ -407,9 +445,11 @@ namespace AIT.Riding
                     else if (Mathf.Abs(Vector3.Dot(player - point, rotation * Vector3.right)) > .87f) continue;
                     // Reject a pass whose normal curve braking would make the
                     // actor arrive materially later than the planned conflict.
-                    float middlePace = bike.StudyOvertakePaceLimit(progress + travel * .5f, candidatePace);
-                    float endPace = bike.StudyOvertakePaceLimit(progress + travel, candidatePace);
-                    if ((candidatePace - middlePace) * .58f + (candidatePace - endPace) * .24f > 1.05f) continue;
+                    // A run-in that starts in a side street includes a corner the actor slows
+                    // for; the delay is integrated along the path rather than guessed.
+                    if (TravelSeconds(bike, progress, travel, candidatePace) - arrive > 2.6f) continue;
+                    // The pass needs speed at the pass point: a route that bends sharply there is no use.
+                    if (bike.StudyOvertakePaceLimit(progress + travel, candidatePace) < candidatePace - 2.5f) continue;
                     pace = candidatePace;
                     runup = travel;
                     return true;
@@ -419,9 +459,11 @@ namespace AIT.Riding
             // The steering cue is uncertain, especially for a rider who brakes
             // before the junction. A clear same-direction passing lane can still
             // supply an approach; actual visibility and clearance decide presentation.
-            float approachTime = Mathf.Lerp(Mathf.Min(2.9f, latest), latest, first / (timeChoices - 1f));
+            float latestApproach = latest - (prediction.kind == Maneuver.Turn ? 2.5f : 0);
+            if (latestApproach < 1.6f) return false;
+            float approachTime = Mathf.Lerp(Mathf.Min(2.9f, latestApproach), latestApproach, first / (timeChoices - 1f));
             float approachPace = speed + rearGap / approachTime;
-            if (approachPace > 14.2f || approachPace - speed > 5) return false;
+            if (approachPace > MaximumPace || approachPace - speed > MaximumClosing) return false;
             float approachRunup = approachPace * approachTime;
             if (!bike.StudyCanApproach(progress, approachRunup)) return false;
             float approachStation = progress + Mathf.Min(approachRunup, rearGap + 3);
@@ -430,7 +472,7 @@ namespace AIT.Riding
             var bikeAtApproach = axleAtApproach - headingAtApproach * bike.rearAxleZ;
             float lateral = Vector3.Dot(bikeAtApproach - rider.position, side);
             if (Vector3.Dot(headingAtApproach, rider.Forward) < .85f || lateral is < .95f or > 3.6f ||
-                bike.StudyOvertakePaceLimit(approachStation, approachPace) + 1.25f < approachPace) return false;
+                TravelSeconds(bike, progress, approachRunup, approachPace) - approachTime > 2.6f) return false;
             pace = approachPace;
             runup = approachRunup;
             return true;
@@ -484,19 +526,25 @@ namespace AIT.Riding
             entered |= onset >= 0 && Mathf.Abs(ahead) <= 2.2f && Mathf.Abs(side) <= .95f &&
                 Vector3.Dot(rider.position - start, CityRoadNetwork.Right(heading)) * intent.side >= .65f;
 
-            if (onset < 0 && scooter.Speed < .8f)
+            // A stop in the side street or at its junction is ordinary traffic; only a stop on
+            // the encounter road ends the attempt. Behind a rider sitting on the passing line
+            // there is nothing to wait for.
+            if (onset < 0 && scooter.Speed < .8f && (joined || elapsed - preparedAt > 4.5))
             {
                 if (stoppedSince < 0) stoppedSince = elapsed;
                 if (elapsed - stoppedSince > .85)
                 {
-                    Finish(elapsed, "overtaker_stopped");
+                    Finish(elapsed, joined && ahead < 0 && side < .9f ? "rider_on_passing_line" : "overtaker_stopped");
                     return;
                 }
             }
             else stoppedSince = -1;
 
-            if (elapsed - preparedAt > 9.5 || ahead > 4.3f || side < -3 || nearestGap > 62 ||
-                nearestGap > 35 && elapsed - preparedAt > 4)
+            // Geometry relative to the rider only means something once the bike has reached
+            // the encounter road; before that it is still coming out of a side street or corner.
+            joined |= Mathf.Repeat(scooter.Progress - startProgress, Mathf.Max(1, scooter.Length)) >= runInMetres - 3;
+            if (elapsed - preparedAt > Mathf.Max(11.5f, dueSeconds + 4) || joined && (ahead > 4.3f || side < -3) || nearestGap > 70 ||
+                nearestGap > 35 && elapsed - preparedAt > 6)
             {
                 string result = contact ? "contact" : onset < 0 ? "did_not_reach_rider" :
                     entered ? "entered_occupied_side" : ahead > 4.3f ? "let_pass" : "separated_without_contact";
@@ -507,7 +555,25 @@ namespace AIT.Riding
             var relativeToBike = rider.position - scooter.transform.position;
             float riderAhead = Vector3.Dot(relativeToBike, scooter.transform.forward);
             float riderAlong = Mathf.Max(0, Vector3.Dot(rider.Forward, scooter.transform.forward) * rider.speed);
-            float target = Mathf.Min(14.2f, riderAlong + closingPace);
+            // A run-in that lost time at a corner closes harder to keep the planned pass time.
+            float closing = closingPace;
+            if (onset < 0 && ahead < -2.5f)
+            {
+                // Aim to be alongside before the rider commits to the turn, not as they do.
+                float remaining = Mathf.Max(1.2f, dueSeconds - .5f - (float)(elapsed - preparedAt));
+                closing = Mathf.Clamp((-ahead - 2) / remaining, closingPace, MaximumClosing);
+            }
+            float target = Mathf.Min(MaximumPace, riderAlong + closing);
+
+            // A rider drifting onto the passing line makes a real overtaker swing wider,
+            // within the road. The line is widened gradually, never snapped.
+            if (onset < 0 && joined && ahead < -1.2f && side < 1.15f && elapsed - lastAdjustAt >= .4)
+            {
+                lastAdjustAt = elapsed;
+                float wanted = scooter.StudyPassOffset + (1.15f - side) * intent.side;
+                if (Mathf.Abs(wanted - baseShift) <= 2.3f && scooter.StudyPassFitsRoad(ride.roadNetwork, wanted))
+                    scooter.AdjustStudyPass(wanted);
+            }
 
             // Assess the physical passing corridor using the rider's current motion,
             // including a turn that occurs sooner than the navigation hint predicted.
@@ -525,7 +591,16 @@ namespace AIT.Riding
                 if (room < .5f) target = 0;
                 break;
             }
+            // The rider has crossed every junction between the scooter and themselves; the
+            // run-in follows through them rather than stopping at a line the rider just passed.
+            if (onset < 0 && ahead < -2) scooter.StudyClearJunctionsUntil(scooter.Progress - ahead + 30);
             scooter.PaceStudyOvertake(Mathf.Max(0, target));
+            if (elapsed >= nextTrace)
+            {
+                nextTrace = elapsed + .4;
+                ride.Emit("blind_spot_trace", FormattableString.Invariant(
+                    $"active_s={elapsed:F2};ahead_m={ahead:F2};side_m={side:F2};speed_mps={scooter.Speed:F2};target_mps={target:F2};offset_m={scooter.StudyPassOffset:F2};joined={joined};free_m={traffic.FreeDistance(scooter):F1};rider_mps={rider.speed:F2};rider_yaw_rate={rider.yawRate:F2};mirror_s={mirrorVisibleSeconds:F2};room_m={scooter.TravelRoom:F1};bend_limit_mps={scooter.StudyOvertakePaceLimit(scooter.Progress, 20):F2}"));
+            }
         }
 
         void Present(double elapsed, string method)
