@@ -16,7 +16,7 @@ namespace AIT.Riding
         static readonly float[] LeadGaps = { 16, 20, 12, 25 };
         static readonly float[] LateralTries = { 0, .8f, -.8f, 1.6f, -1.6f };
         static readonly float[] RearGaps = { 10, 13, 8 };
-        static readonly float[] PassHolds = { 55, 40, 30 };
+        static readonly float[] PassHolds = { 70, 55, 45 };
 
         readonly RideTestSession ride;
         readonly DistrictTrafficFlow traffic;
@@ -87,7 +87,7 @@ namespace AIT.Riding
                     if (Time.time < nextTry) return;
                     nextTry = Time.time + .7f;
                     if (TryPlaceLead()) { phase = Phase.Approach; timer = 0; closeSince = -1; }
-                    else Status = "找不到可放前車的路段，請往前騎一段再試";
+                    else Status = "等待可放前車的路段（受試者照常騎即可）";
                     return;
                 case Phase.Approach:
                 {
@@ -104,15 +104,15 @@ namespace AIT.Riding
                         nextTry = Time.time + 1;
                         return;
                     }
-                    // Slightly faster than the rider so it stays ahead; slower when far so they catch up.
-                    float cruise = Mathf.Clamp(rider.speed + 1f, 3.5f, 9f);
-                    if (gap > 22) cruise = Mathf.Min(cruise, Mathf.Max(2.5f, rider.speed - 1f));
+                    // Holds a few metres ahead: slower than the rider while far so they always close in,
+                    // a touch faster once near so it is not overtaken before it brakes.
+                    float cruise = gap > 12 ? Mathf.Max(2f, rider.speed - 1.5f) : Mathf.Clamp(rider.speed + .8f, 3f, 12f);
                     actor.SetStudyCruise(cruise);
-                    bool close = aligned && gap > 3 && gap < 11 && Mathf.Abs(lateral) < 1.6f && rider.speed >= 3.5f;
+                    bool close = aligned && gap > 2.5f && gap < 14 && Mathf.Abs(lateral) < 1.8f && rider.speed >= 2.5f;
                     if (close) { if (closeSince < 0) closeSince = Time.time; }
                     else closeSince = -1;
-                    Status = $"前車在前方 {Mathf.Max(0, gap):0} m，跟到 10 m 內、15 km/h 以上";
-                    if (close && Time.time - closeSince >= 1.2f)
+                    Status = $"前車在前方 {Mathf.Max(0, gap):0} m，等受試者跟到 14 m 內、9 km/h 以上就急煞";
+                    if (close && Time.time - closeSince >= 1f)
                     {
                         actor.ApplyStudyBrake(0);
                         phase = Phase.Braking;
@@ -174,7 +174,7 @@ namespace AIT.Riding
                     if (Time.time < nextTry) return;
                     nextTry = Time.time + .7f;
                     if (TryPlaceOvertaker()) { phase = Phase.Approach; timer = 0; fastSince = -1; }
-                    else Status = "找不到可放後方機車的路段，請往前騎一段再試";
+                    else Status = "等待可放後方機車的路段（受試者照常騎即可）";
                     return;
                 case Phase.Approach:
                 case Phase.Passing:
@@ -186,12 +186,12 @@ namespace AIT.Riding
                     timer += dt;
                     if (phase == Phase.Approach)
                     {
-                        if (timer > GiveUpSeconds) { ReleaseActor(); phase = Phase.Placing; nextTry = Time.time + 1; return; }
-                        if (rider.speed < 3f)
+                        if (timer > GiveUpSeconds || ahead > 2) { ReleaseActor(); phase = Phase.Placing; nextTry = Time.time + 1; return; }
+                        if (rider.speed < 2.5f)
                         {
                             actor.SetStudyCruise(Mathf.Max(0, rider.speed - .5f));
                             fastSince = -1;
-                            Status = $"後方機車在 {Mathf.Max(0, -ahead):0} m，請騎到 15 km/h 以上它就會超車";
+                            Status = $"後方機車在 {Mathf.Max(0, -ahead):0} m，受試者超過 9 km/h 它就超車";
                             return;
                         }
                         if (fastSince < 0) fastSince = Time.time;
@@ -211,18 +211,24 @@ namespace AIT.Riding
                         ride.Emit("study_forced_overtake_pass", FormattableString.Invariant($"lateral_m={lateral:F1};rider_mps={rider.speed:F2}"));
                     }
                     Status = Presented ? "機車正在超車" : $"機車從{(side > 0 ? "右" : "左")}後方追上來";
-                    if (ahead > 10 || timer > 25)
+                    if (Presented && ahead > 8)
                     {
-                        Presented |= ahead > 0;
                         ReleaseActor();
                         phase = Phase.Done;
-                        Status = Presented ? "超車已出現" : "機車沒追上，請重試下一關再回來";
+                        Status = "超車已出現";
+                    }
+                    else if (timer > 40 || (!Presented && ahead > 4))
+                    {
+                        // Blocked or lost its line: quietly set up again behind the rider.
+                        ReleaseActor();
+                        phase = Phase.Placing;
+                        nextTry = Time.time + 1;
                     }
                     return;
                 }
             }
 
-            static float Pace(float riderSpeed) => Mathf.Clamp(riderSpeed + 3.5f, 5, 12);
+            static float Pace(float riderSpeed) => Mathf.Max(5, riderSpeed + 4);
         }
 
         bool TryPlaceOvertaker()
