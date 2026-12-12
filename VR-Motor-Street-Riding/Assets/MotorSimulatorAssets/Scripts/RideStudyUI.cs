@@ -27,7 +27,7 @@ namespace AIT.Riding
         enum Page { Welcome, Practice, Conditions, Run, Finished, Settings, SetHandlebar, SetNavigation, SetHaptics, SetHapticTest, SetView, SetDrive, SetTraffic, SetProfile }
         const float VrTextPixelsPerUnit = 3;
         const int FormalCountdown = 10, PracticeCountdown = 5, ResumeCountdown = 3;
-        const float FastKph = 15, ReverseMetres = 2, ForcedFallbackSeconds = 30;
+        const float FastKph = 15, ReverseMetres = 2, ForcedFallbackSeconds = 20;
         const string AutoProfile = "study";
         static readonly (string label, bool phone, bool turn, bool alert)[] Conditions =
         {
