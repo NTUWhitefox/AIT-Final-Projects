@@ -81,11 +81,20 @@ namespace AIT.Riding
 
         // Requests a cue; returns the logged status. `force` skips the study toggles and
         // priority (menu tests). `reason` names the trigger, e.g. "nav_turn;junction=N22".
+        // Raised for every cue that would play (visual stand-in on); the study panel draws it.
+        public event Action<RideHapticCue> CueShown;
+
         public string Cue(RideHapticCue cue, string reason, bool force = false)
         {
             int id = ++nextId;
             if (!force && !Enabled(cue)) return Log(id, cue, "disabled", reason);
-            if (!PortOpen) return Log(id, cue, "no_port", reason);
+            bool visual = session.Settings && session.Settings.hapticVisualStandIn;
+            if (visual) CueShown?.Invoke(cue);
+            if (!PortOpen)
+            {
+                if (visual) sent[(int)cue]++;
+                return Log(id, cue, visual ? "visual_only" : "no_port", reason);
+            }
             if (!force && Busy && Priority(cue) < Priority(active.Value))
             {
                 if (pending is Pending old) Log(old.id, old.cue, "suppressed", old.reason, "replaced_by=" + id);

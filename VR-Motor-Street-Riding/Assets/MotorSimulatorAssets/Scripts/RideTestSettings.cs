@@ -35,6 +35,9 @@ namespace AIT.Riding
         public bool hapticTurnCues;
         public bool hapticFrontCues;
         public bool hapticBlindSpotCues;
+        // Test aid when no handlebar is attached: each cue is also drawn on screen for its
+        // pattern length. Keep off in the real study.
+        public bool hapticVisualStandIn;
         // Front warning when the predicted time to contact drops below this.
         [Range(.8f, 4)] public float hapticFrontTtcSeconds = 2;
         // Turn cue when the next route turn is this many metres ahead.

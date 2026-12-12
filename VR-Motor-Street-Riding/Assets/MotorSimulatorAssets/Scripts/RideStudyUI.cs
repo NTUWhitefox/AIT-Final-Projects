@@ -95,6 +95,10 @@ namespace AIT.Riding
         bool countdownNavigation;
         string countdownTitle = "", countdownNote = "";
         Canvas hudCanvas;
+        // Visual stand-in for haptic cues (no handlebar attached): left / front / right slots.
+        Canvas cueCanvas;
+        readonly Text[] cueSlots = new Text[3];
+        readonly float[] cueUntil = new float[3];
         Text hudText;
         float nextHud;
 
@@ -107,6 +111,8 @@ namespace AIT.Riding
             font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei", "Arial" }, 32);
             BuildCanvas();
             BuildHud();
+            BuildCueHud();
+            if (session.Haptics) session.Haptics.CueShown += OnCueShown;
         }
 
         void Start()
@@ -149,6 +155,80 @@ namespace AIT.Riding
             hint = Label(panel, "", new Vector2(0, -450), new Vector2(900, 40), 22);
             hint.color = new Color(.65f, .72f, .8f);
             root.SetActive(false);
+        }
+
+        void BuildCueHud()
+        {
+            bool vr = session.Display.Mode == RideDisplayMode.VR;
+            var size = new Vector2(1200, 520);
+            var root = Rect("Haptic cue stand-in", vr ? session.headCamera.transform : null, Vector2.zero, size);
+            cueCanvas = root.gameObject.AddComponent<Canvas>();
+            cueCanvas.enabled = false;
+            cueCanvas.sortingOrder = 46;
+            var scaler = root.gameObject.AddComponent<CanvasScaler>();
+            if (vr)
+            {
+                cueCanvas.renderMode = RenderMode.WorldSpace;
+                cueCanvas.worldCamera = session.headCamera;
+                root.localPosition = new Vector3(0, .04f, 1.4f);
+                root.localScale = Vector3.one * .0012f;
+                scaler.dynamicPixelsPerUnit = VrTextPixelsPerUnit;
+            }
+            else
+            {
+                cueCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1440, 810);
+                scaler.matchWidthOrHeight = .5f;
+            }
+            Vector2[] places = { new(-440, 0), new(0, 170), new(440, 0) };
+            for (int i = 0; i < 3; i++)
+            {
+                var slot = Rect("Cue", root, places[i], new Vector2(300, 90));
+                var back = slot.gameObject.AddComponent<Image>();
+                back.color = new Color(.03f, .04f, .06f, .85f);
+                back.raycastTarget = false;
+                cueSlots[i] = Label(slot, "", Vector2.zero, new Vector2(290, 86), 34);
+                slot.gameObject.SetActive(false);
+            }
+        }
+
+        void OnCueShown(RideHapticCue cue)
+        {
+            int slot = cue switch { RideHapticCue.TurnLeft or RideHapticCue.BlindSpotLeft => 0, RideHapticCue.FrontObstacle => 1, _ => 2 };
+            var text = cueSlots[slot];
+            if (!text) return;
+            text.text = cue switch
+            {
+                RideHapticCue.TurnLeft => "◀ 左轉震動",
+                RideHapticCue.TurnRight => "右轉震動 ▶",
+                RideHapticCue.FrontObstacle => "▲ 前方警示震動",
+                RideHapticCue.BlindSpotLeft => "◀ 左後方來車震動",
+                _ => "右後方來車震動 ▶"
+            };
+            text.color = cue switch
+            {
+                RideHapticCue.FrontObstacle => new Color(1, .35f, .3f),
+                RideHapticCue.BlindSpotLeft or RideHapticCue.BlindSpotRight => new Color(1, .7f, .25f),
+                _ => new Color(.5f, .8f, 1)
+            };
+            text.transform.parent.gameObject.SetActive(true);
+            cueUntil[slot] = Time.unscaledTime + RideHaptics.Duration(cue) + .4f;
+            cueCanvas.enabled = true;
+        }
+
+        void UpdateCueHud()
+        {
+            if (!cueCanvas || !cueCanvas.enabled) return;
+            bool any = false;
+            for (int i = 0; i < 3; i++)
+            {
+                if (!cueSlots[i]) continue;
+                var slot = cueSlots[i].transform.parent.gameObject;
+                if (slot.activeSelf && Time.unscaledTime >= cueUntil[i]) slot.SetActive(false);
+                any |= slot.activeSelf;
+            }
+            if (!any) cueCanvas.enabled = false;
         }
 
         void BuildHud()
@@ -201,9 +281,10 @@ namespace AIT.Riding
             }
             foreach (var graphic in canvas.GetComponentsInChildren<Graphic>(true))
                 if (graphic.material != overlayMaterial) graphic.material = overlayMaterial;
-            if (hudCanvas)
-                foreach (var graphic in hudCanvas.GetComponentsInChildren<Graphic>(true))
-                    if (graphic.material != overlayMaterial) graphic.material = overlayMaterial;
+            foreach (var extra in new[] { hudCanvas, cueCanvas })
+                if (extra)
+                    foreach (var graphic in extra.GetComponentsInChildren<Graphic>(true))
+                        if (graphic.material != overlayMaterial) graphic.material = overlayMaterial;
         }
 
         void PositionPanel()
@@ -257,6 +338,7 @@ namespace AIT.Riding
         {
             if (session.Running) UpdateStage();
             UpdateHud();
+            UpdateCueHud();
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
             bool escape = keyboard.escapeKey.wasPressedThisFrame;
@@ -646,6 +728,8 @@ namespace AIT.Riding
             var settings = session.Settings;
             AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
             AddDiagram(290, DrawRearZones);
+            AddRow(() => $"畫面顯示代替震動（沒接把手時測試用，正式實驗請關）　{OnOff(settings.hapticVisualStandIn)}",
+                adjust: d => settings.hapticVisualStandIn = !settings.hapticVisualStandIn);
             AddRow(() => $"導航左右轉提示　{OnOff(settings.hapticTurnCues)}　（正式條件會自動設定）", adjust: d => settings.hapticTurnCues = !settings.hapticTurnCues);
             AddRow(() => $"前方障礙警示　{OnOff(settings.hapticFrontCues)}　（正式條件會自動設定）", adjust: d => settings.hapticFrontCues = !settings.hapticFrontCues);
             AddRow(() => $"左右後方來車警示　{OnOff(settings.hapticBlindSpotCues)}　（正式條件會自動設定）", adjust: d => settings.hapticBlindSpotCues = !settings.hapticBlindSpotCues);
@@ -667,7 +751,9 @@ namespace AIT.Riding
         void BuildHapticTest()
         {
             AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
-            AddRow(() => session.Haptics && session.Haptics.PortOpen ? "把手連線中，按 Enter 試震。" : "把手序列埠未開啟：先到「把手」頁檢查序列埠與輸入來源。", live: true);
+            AddRow(() => session.Haptics && session.Haptics.PortOpen ? "把手連線中，按 Enter 試震。"
+                : session.Settings.hapticVisualStandIn ? "沒接把手：目前用畫面顯示代替震動，按 Enter 會在畫面上顯示。"
+                : "把手序列埠未開啟：先到「把手」頁檢查序列埠與輸入來源，或在「震動提示」開啟畫面顯示代替震動。", live: true);
             AddRow(() => "試震：左轉", activate: () => Demo(RideHapticCue.TurnLeft));
             AddRow(() => "試震：右轉", activate: () => Demo(RideHapticCue.TurnRight));
             AddRow(() => "試震：前方警示", activate: () => Demo(RideHapticCue.FrontObstacle));
@@ -1143,6 +1229,8 @@ namespace AIT.Riding
         {
             if (canvas) Destroy(canvas.gameObject);
             if (hudCanvas) Destroy(hudCanvas.gameObject);
+            if (cueCanvas) Destroy(cueCanvas.gameObject);
+            if (session && session.Haptics) session.Haptics.CueShown -= OnCueShown;
             if (overlayMaterial) Destroy(overlayMaterial);
             if (font) Destroy(font);
         }
