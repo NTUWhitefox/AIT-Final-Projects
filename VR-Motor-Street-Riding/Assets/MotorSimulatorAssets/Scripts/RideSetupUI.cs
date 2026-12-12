@@ -602,9 +602,12 @@ namespace AIT.Riding
                     () => settings.hazardEventsEnabled = !settings.hazardEventsEnabled);
                 Adjust("HazardLead", () => $"事件開始時的目標接近時間　{settings.hazardLeadSeconds:0.0} 秒",
                     d => settings.hazardLeadSeconds = Mathf.Clamp(Mathf.Round(settings.hazardLeadSeconds * 10 + d) / 10, .6f, 2));
-                Adjust("MixedDensity", () => $"混合事件密度　每 5 分鐘 {settings.mixedEventsPerFiveMinutes} 次",
-                    d => settings.mixedEventsPerFiveMinutes = Mathf.Clamp(settings.mixedEventsPerFiveMinutes + (int)Mathf.Sign(d), 3, 20));
             }
+            // The mixed scheduler lives on the session, not on the fixed-route hazard module, so this
+            // row shows in every scene.
+            Section("混合事件");
+            Adjust("MixedDensity", () => $"混合事件密度　每 5 分鐘 {settings.mixedEventsPerFiveMinutes} 次",
+                d => settings.mixedEventsPerFiveMinutes = Mathf.Clamp(settings.mixedEventsPerFiveMinutes + (int)Mathf.Sign(d), 3, 20));
             Section("輸入與視角");
             Switch("Input", () => "輸入  " + settings.inputSource, () =>
             {
