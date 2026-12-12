@@ -335,19 +335,7 @@ namespace AIT.Riding
         // Time the actor needs to cover `travel` metres from `progress` at `pace`, slowing
         // for the bends on its route the way its driver does.
         static float TravelSeconds(CityTrafficVehicle bike, float progress, float travel, float pace)
-        {
-            const float step = 2.5f;
-            float seconds = 0, speed = pace, gain = Mathf.Max(.8f, bike.acceleration);
-            for (float d = 0; d < travel; d += step)
-            {
-                float allowed = Mathf.Max(1.5f, bike.StudyOvertakePaceLimit(progress + d, pace));
-                float length = Mathf.Min(step, travel - d);
-                // Bends are braked for ahead of time; speed is regained at the driver's acceleration.
-                speed = allowed < speed ? allowed : Mathf.Min(allowed, Mathf.Sqrt(speed * speed + 2 * gain * length));
-                seconds += length / speed;
-            }
-            return seconds;
-        }
+            => bike.StudyTravelSeconds(progress, travel, pace);
 
         bool HiddenPose(CityTrafficVehicle bike, Vector3 point, Vector3 heading)
         {

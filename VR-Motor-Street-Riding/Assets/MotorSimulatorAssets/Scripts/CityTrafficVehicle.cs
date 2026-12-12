@@ -328,6 +328,22 @@ namespace AIT.Riding
 
         internal void CancelUnstartedStudyPass() => studyPassOffset = 0;
 
+        internal float StudyNextStop(float progress)
+        {
+            if (Length <= 0 || turns is not { Length: > 0 }) return -1;
+            progress = Mathf.Repeat(progress, Length);
+            float best = float.PositiveInfinity;
+            for (int lap = 0; lap <= 1; lap++)
+                foreach (var turn in turns)
+                {
+                    float stop = lap * Length + turn.stop;
+                    if ((turn.signal || turn.junction) && stop >= progress - .1f) best = Mathf.Min(best, stop - progress);
+                }
+            return float.IsInfinity(best) ? -1 : best;
+        }
+
+        // Alley yield crossings sit 4-25 m after most junction exits, so only a signal cuts the
+        // straight a study lead is given; it passes yield lines with its ordinary give-way logic.
         internal float StudyRoadLength(float progress, NavigationLine route, float routeStart, float length)
         {
             if (Length <= 0 || turns is not { Length: > 0 }) return 0;
@@ -336,7 +352,7 @@ namespace AIT.Riding
                 foreach (var turn in turns)
                 {
                     float stop = lap * Length + turn.stop;
-                    if ((turn.signal || turn.junction) && stop >= progress - .1f && stop <= progress + length + .5f)
+                    if (turn.signal && stop >= progress - .1f && stop <= progress + length + .5f)
                         length = Mathf.Max(0, stop - progress - .5f);
                 }
             float clear = 0;
@@ -362,10 +378,14 @@ namespace AIT.Riding
         internal bool FindOvertakingProgress(Vector3 position, Vector3 forward, out float progress)
             => FindStudyProgress(position, forward, 2.1f, 14, out progress);
 
+        // `found` rather than comparing `best` with the recomputed product: the runtime may evaluate
+        // `tolerance * tolerance` at higher precision than the stored float, and then an empty
+        // search compared as a hit at progress 0.
         bool FindStudyProgress(Vector3 position, Vector3 forward, float tolerance, float sampleRadiusSquared, out float progress)
         {
             progress = 0;
             float best = tolerance * tolerance;
+            bool found = false;
             for (int i = 1; i < pathPoints.Length; i++)
             {
                 var start = pathPoints[i - 1];
@@ -377,8 +397,9 @@ namespace AIT.Riding
                 if (error >= best) continue;
                 progress = Mathf.Lerp(distances[i - 1], distances[i], t);
                 best = error;
+                found = true;
             }
-            return best < tolerance * tolerance;
+            return found;
         }
 
         internal void StageForStudy(float progress, float speed)
@@ -565,6 +586,22 @@ namespace AIT.Riding
             if (speed < 2.4f || remaining <= .25f || willingness <= 0) return false;
             float arrival = Mathf.Max(0, distance) / speed;
             return arrival <= willingness && arrival + .25f < remaining;
+        }
+
+        // Time this vehicle needs to cover `travel` metres from `progress` at `pace`, slowing for
+        // the bends on its route the way its driver does and regaining speed at its acceleration.
+        internal float StudyTravelSeconds(float progress, float travel, float pace)
+        {
+            const float step = 2.5f;
+            float seconds = 0, speed = pace, gain = Mathf.Max(.8f, acceleration);
+            for (float d = 0; d < travel; d += step)
+            {
+                float allowed = Mathf.Max(1.5f, StudyOvertakePaceLimit(progress + d, pace));
+                float length = Mathf.Min(step, travel - d);
+                speed = allowed < speed ? allowed : Mathf.Min(allowed, Mathf.Sqrt(speed * speed + 2 * gain * length));
+                seconds += length / speed;
+            }
+            return seconds;
         }
 
         internal float StudyOvertakePaceLimit(float progress, float requestedSpeed)

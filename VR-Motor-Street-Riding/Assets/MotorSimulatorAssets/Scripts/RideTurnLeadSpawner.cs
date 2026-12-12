@@ -36,6 +36,7 @@ namespace AIT.Riding
         readonly Dictionary<RideNavigationDecision, Site[]> sites = new();
         readonly Dictionary<RideNavigationDecision, double> feedTried = new();
         readonly Dictionary<string, int> feedMisses = new();
+        int feedTraces;
         RideNavigationPlan plan;
         NavigationLine approachLine;
         RideNavigationDecision upcoming;
@@ -62,6 +63,11 @@ namespace AIT.Riding
             string.Concat(feedMisses.Select(pair => $";{pair.Key}={pair.Value}"));
 
         void FeedMiss(string reason) => feedMisses[reason] = feedMisses.GetValueOrDefault(reason) + 1;
+        static float SampleDistance(CityTrafficVehicle car, float progress, Vector3 point)
+        {
+            car.Sample(progress, out var axle, out _, out _);
+            return Vector3.Distance(axle, point);
+        }
 
         internal void Step(double elapsed, bool mayPlace, bool needEvents)
         {
@@ -201,19 +207,34 @@ namespace AIT.Riding
                     candidates++;
                     if (!Hidden(car, car.transform.position, car.transform.forward)) { FeedMiss("feed_car_in_view"); continue; }
                     float clear = car.StudyRoadLength(progress, line, station, Mathf.Min(MaximumStudyRoadMetres, line.Length - station));
-                    if (clear < FeedStraightMetres) { FeedMiss("feed_clear_short"); FeedMiss(clear < 6 ? "feed_clear_lt6" : clear < 12 ? "feed_clear_6_12" : "feed_clear_12_22"); continue; }
-                    float gap = FeedGaps[random.Next(FeedGaps.Length)];
-                    // The car should pass the junction exit `gap` metres before the rider gets there.
-                    float wanted = pace * .85f * (riderArrival - gap / pace);
-                    if (wanted < UpstreamSteps[0] - 1) { FeedMiss("feed_too_close"); continue; }
+                    if (clear < FeedStraightMetres)
+                    {
+                        FeedMiss("feed_clear_short"); FeedMiss(clear < 6 ? "feed_clear_lt6" : clear < 12 ? "feed_clear_6_12" : "feed_clear_12_22");
+                        if (feedTraces++ < 12)
+                        {
+                            car.Sample(progress + Mathf.Max(0, clear) + 2, out var axleAt, out float yawAt, out _);
+                            var lineHeading = (line.At(station + clear + 3) - line.At(station + clear + 1)).normalized;
+                            ride.Emit("feed_trace", FormattableString.Invariant($"junction={decision.junction};car={car.name};clear_m={clear:F1};next_stop_m={car.StudyNextStop(progress):F1};offset_m={Vector3.Distance(axleAt, line.At(station + clear + 2)):F2};heading_dot={Vector3.Dot(Quaternion.Euler(0, yawAt, 0) * Vector3.forward, lineHeading):F3};line_left_m={line.Length - station:F0};point_vs_line_m={Vector3.Distance(point, line.At(station)):F2};point_vs_sample_m={SampleDistance(car, progress, point):F2};progress_m={progress:F1};car_len_m={car.Length:F0}"));
+                        }
+                        continue;
+                    }
+                    // A short straight leaves little road for the rider to close onto the lead, so the
+                    // gap is drawn from the small end there.
+                    float gap = FeedGaps[random.Next(clear >= 40 ? FeedGaps.Length : clear >= 30 ? 2 : 1)];
+                    // The car should be `gap` metres past the junction exit when the rider gets there.
+                    // Its approach is timed with the corner it has to take, not at its cruise pace.
                     float bestError = float.PositiveInfinity;
                     float chosenUpstream = -1;
+                    int timed = 0;
                     Vector3 chosenPoint = default;
                     foreach (float upstream in UpstreamSteps)
                     {
-                        float error = Mathf.Abs(upstream - wanted);
-                        if (error >= bestError || error > 9) continue;
                         float start = progress - upstream;
+                        float late = car.StudyTravelSeconds(start, upstream + gap, pace) - riderArrival;
+                        float error = Mathf.Abs(late);
+                        // Coming out early only widens the gap; a long straight leaves room to close it.
+                        if (error >= bestError || late < (clear >= 40 ? -1.6f : -.9f) || late > .35f) continue;
+                        timed++;
                         car.Sample(start, out var axle, out float yaw, out _);
                         var heading = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
                         var pose = axle - heading * car.rearAxleZ;
@@ -226,7 +247,7 @@ namespace AIT.Riding
                         chosenUpstream = upstream;
                         chosenPoint = pose;
                     }
-                    if (chosenUpstream < 0) { FeedMiss("feed_no_hidden_start"); continue; }
+                    if (chosenUpstream < 0) { FeedMiss(timed == 0 ? "feed_no_timing" : "feed_no_hidden_start"); continue; }
                     actor = car;
                     plan = route;
                     approachLine = line;
