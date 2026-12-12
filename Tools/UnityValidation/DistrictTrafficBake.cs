@@ -43,6 +43,7 @@ internal static class DistrictTrafficBake
         public Vector3[] points;
         public int indicator;
         public bool bike, car;
+        public float metres;
         public string Id => from.Id + ">" + to.Id;
         public string[] conflicts = Array.Empty<string>();
         public int yieldMovement;
@@ -92,7 +93,7 @@ internal static class DistrictTrafficBake
 
     internal static RideNavigationGraph Build(Transform parent, RideTestSession session, DistrictGeometry geometry,
         DistrictSignalLayout[] signals, DistrictSignalLayout[] priority, CityRoadNetwork network,
-        IReadOnlyList<DistrictPlacedObstacle> obstacles, out Dictionary<string, List<string>> parking)
+        IReadOnlyList<DistrictPlacedObstacle> obstacles, DistrictWalkMap walkMap, out Dictionary<string, List<string>> parking)
     {
         var scooter = DistrictRideBake.Template<CityTrafficVehicle>("Scooter");
         var sedan = DistrictRideBake.Template<CityTrafficVehicle>("Sedan");
@@ -151,6 +152,8 @@ internal static class DistrictTrafficBake
             }
         }
         var connections = lanes.SelectMany(lane => lane.next).ToArray();
+        foreach (var turn in connections)
+            turn.metres = turn.from.stepLength + turn.points.Skip(1).Select((point, i) => Vector3.Distance(turn.points[i], point)).Sum();
         foreach (var group in connections.Where(turn => turn.signal).GroupBy(turn => turn.signal))
             foreach (var turn in group)
                 turn.conflicts = group.Where(other => other != turn && StreamsConflict(turn, other)).Select(other => other.Id).ToArray();
@@ -159,12 +162,17 @@ internal static class DistrictTrafficBake
         var random = new System.Random(Seed);
         var placed = new List<CityTrafficVehicle>();
         var occupied = new Dictionary<string, int>();
-        var tripsOnLane = new Dictionary<string, int>();
+        var laneFlow = new Dictionary<Lane, float>();
+        var directionFlow = new Dictionary<(string road, bool forward), float>();
+        var signalFlow = new Dictionary<DistrictSignalController, float>();
+        var outer = FindOuterRoads(geometry.roads);
+        var arrivals = connections.ToLookup(turn => turn.to);
         var yieldControllers = new Dictionary<string, CityJunction>();
         var graphNodeCounts = geometry.roads.SelectMany(road => new[] { road.street.start, road.street.end })
             .GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
         PrepareWaitingSpace(lanes, connections, bikeBody, carBody, NeedsYield);
         AssignYieldMovements(connections.Where(turn => !turn.signal && NeedsYield(turn)), bikeBody, carBody);
+        var opening = OpeningTraffic();
         var preferred = connections.Where(turn => turn.node == "N89" &&
             turn.movement is "R141-R160" or "R140-R160")
             .Concat(connections.Where(turn => turn.signal && turn.node is "N84" or "N66" && turn.indicator != 0)
@@ -178,25 +186,55 @@ internal static class DistrictTrafficBake
         int scootersPlaced = 0, sedansPlaced = 0, suvsPlaced = 0;
         for (int i = 0; i < FleetSize; i++)
         {
-            bool car = i >= preferred.Length && i % 3 == 1;
+            bool openingTrip = i < opening.Length;
+            int preferredIndex = i - opening.Length;
+            bool car = openingTrip ? i == 0 : preferredIndex >= preferred.Length && i % 3 == 1;
+            bool outerTrip = i % 5 < 2;
             var model = car ? (i % 2 == 0 ? sedan : suv) : scooter;
             var body = new Body(model);
+            float targetLength = (outerTrip ? 465 : 340) + (float)random.NextDouble() * 235;
+            var costs = connections.ToDictionary(turn => turn, turn =>
+            {
+                var lane = turn.from;
+                float load = laneFlow.GetValueOrDefault(lane);
+                float scale = IsOuter(lane) ? (outerTrip ? .84f : .98f) :
+                    lane.Count > 1 ? .91f : lane.road.street.Shared ? 1.30f : 1;
+                float conflict = turn.signal ? 6 + signalFlow.GetValueOrDefault(turn.signal) * 2.5f : 0;
+                float bend = turn.indicator == 0 ? 0 : turn.indicator < 0 ? 17 : 10;
+                return turn.metres * scale + conflict + bend + load * 4.5f + (float)random.NextDouble() * 5;
+            });
             var anchors = connections.Where(turn => car ? turn.car : turn.bike)
-                .OrderBy(turn => (occupied.TryGetValue(turn.from.Id, out int trips) ? trips : 0) * .44 +
-                    random.NextDouble() - (turn.from.road.street.LaneCount >= 4 ? (i < FleetSize * .65f ? .70 : .24) :
-                        turn.from.road.street.Shared ? 0 : .19))
+                .OrderBy(turn => directionFlow.GetValueOrDefault(Direction(turn.from)) * .85f +
+                    laneFlow.GetValueOrDefault(turn.from) * .2f + occupied.GetValueOrDefault(turn.from.Id) * .65f +
+                    (turn.indicator == 0 ? 0 : .9f) + random.NextDouble() * 1.35 -
+                    (outerTrip && IsOuter(turn.from) ? 5.6 : turn.from.Count > 1 ? 3.0 : IsOuter(turn.from) ? 1.8 : 0) -
+                    Mathf.Min(2.4f, turn.from.stepLength * .044f))
                 .ToList();
-            if (i < preferred.Length) anchors.Insert(0, preferred[i]);
+            if (openingTrip) anchors.Insert(0, opening[i]);
+            else if (preferredIndex < preferred.Length) anchors.Insert(0, preferred[preferredIndex]);
             foreach (var anchor in anchors.Take(80))
             {
-                var loop = FindLoop(anchor, car, body, NeedsYield, random);
-                if (loop == null || loop.Any(edge => tripsOnLane.GetValueOrDefault(edge.from.Id) >=
-                    (edge.from.Count > 1 ? 14 : edge.from.road.street.Shared ? 6 : 9)) ||
+                var loop = FindLoop(anchor, car, body, NeedsYield, arrivals, costs, targetLength);
+                if (loop == null ||
                     !BuildPath(loop, body, NeedsYield, out var points, out var turns, out var spawnStations)) continue;
                 var candidates = spawnStations.OrderBy(station => station.score + random.NextDouble() * 2 +
-                    (occupied.TryGetValue(station.lane.Id, out int vehiclesOnLane) ? vehiclesOnLane * 1.8f : 0)).ToArray();
+                    occupied.GetValueOrDefault(station.lane.Id) * 1.8f -
+                    (station.lane == anchor.from ? 1.5f : 0) - (outerTrip && IsOuter(station.lane) ? 1.2f : 0)).ToArray();
                 if (candidates.Length == 0) continue;
-                var spawn = candidates.FirstOrDefault(station => starts.All(p => Vector3.Distance(p, station.point) > (car ? 8 : 6)));
+                var room = candidates.Where(station => starts.All(p => Vector3.Distance(p, station.point) > (car ? 8 : 6)));
+                var spawn = room.FirstOrDefault();
+                if (openingTrip && anchor == opening[i])
+                {
+                    float desired = i == 0 ? 13 : 43;
+                    var rig = session.vehicleRoot;
+                    var ahead = room.Select(station =>
+                    {
+                        var offset = station.point - rig.position;
+                        return (station, along: Vector3.Dot(rig.forward, offset), side: Mathf.Abs(Vector3.Dot(rig.right, offset)));
+                    }).Where(option => option.along is > 8 and < 65 && option.side < 1.6f)
+                        .OrderBy(option => Mathf.Abs(option.along - desired) + option.side * 2).FirstOrDefault();
+                    if (ahead.station.lane != null) spawn = ahead.station;
+                }
                 if (spawn.lane == null) continue;
 
                 if (!flow)
@@ -241,7 +279,14 @@ internal static class DistrictTrafficBake
                 starts.Add(actor.transform.position);
                 placed.Add(actor);
                 driving.Add((actor, spawn.lane, car));
-                foreach (var edge in loop) tripsOnLane[edge.from.Id] = tripsOnLane.GetValueOrDefault(edge.from.Id) + 1;
+                float tripsPerMinute = 60 / (actor.Length / 7 + 7 * loop.Count(edge => edge.signal));
+                foreach (var edge in loop)
+                {
+                    var direction = Direction(edge.from);
+                    laneFlow[edge.from] = laneFlow.GetValueOrDefault(edge.from) + tripsPerMinute;
+                    directionFlow[direction] = directionFlow.GetValueOrDefault(direction) + tripsPerMinute;
+                    if (edge.signal) signalFlow[edge.signal] = signalFlow.GetValueOrDefault(edge.signal) + tripsPerMinute;
+                }
                 occupied.TryGetValue(spawn.lane.Id, out int count);
                 occupied[spawn.lane.Id] = count + 1;
                 routes.Add($"{actor.Length:F1} m · {string.Join(", ", loop.Select(turn => turn.from.Id))} · signals " +
@@ -251,14 +296,331 @@ internal static class DistrictTrafficBake
         }
         if (flow) flow.vehicles = placed.ToArray();
         AssignDrivers(driving, session.vehicleRoot);
+        if (flow) BuildCurbMerges(flow, sedan, scooter, lanes, obstacles, parking, lamps, appearances, navigation, walkMap);
         File.WriteAllLines("Personal/DistrictAuthoring/vehicle-traffic-build.txt",
             new[] { $"{placed.Count} vehicles, {lanes.Count} directed lanes, {connections.Length} usable turn connections." }
+                .Concat(outer.OrderBy(id => id, StringComparer.Ordinal).Select(id =>
+                    $"Outer road {id}: {directionFlow.GetValueOrDefault((id, true)):F2} forward, {directionFlow.GetValueOrDefault((id, false)):F2} reverse estimated visits/min"))
+                .Concat(signalFlow.OrderByDescending(value => value.Value).Take(10).Select(value =>
+                    $"Signal {value.Key.junctionId}: {value.Value:F2} estimated visits/min"))
                 .Concat(placed.Select((vehicle, i) => $"{vehicle.name} · {routes[i]}")));
 
         return navigation;
 
         bool NeedsYield(Turn turn) => turn.priorityStop || authored.ContainsKey(turn.node) ||
             graphNodeCounts.TryGetValue(turn.node, out int arms) && arms > 2;
+
+        bool IsOuter(Lane lane) => !lane.road.street.Shared && outer.Contains(lane.road.street.id);
+        (string road, bool forward) Direction(Lane lane) => (lane.road.street.id, lane.forward);
+
+        Turn[] OpeningTraffic()
+        {
+            var rig = session.vehicleRoot;
+            var lane = lanes.Where(candidate => candidate.Count > 1 && candidate.car &&
+                Vector3.Dot(candidate.departure, rig.forward) > .96f)
+                .Select(candidate => (candidate, distance: candidate.points.Min(point => (point - rig.position).sqrMagnitude)))
+                .OrderBy(option => option.distance).FirstOrDefault();
+            if (lane.candidate == null || lane.distance > 2.6f * 2.6f) return Array.Empty<Turn>();
+            var straight = lane.candidate.next.Where(turn => turn.indicator == 0 && turn.car &&
+                Vector3.Dot(turn.to.departure, rig.forward) > .96f).OrderByDescending(turn => turn.to.stepLength).FirstOrDefault();
+            // Start two ordinary trips on the same boulevard at different gaps.
+            return straight == null ? Array.Empty<Turn>() : new[] { straight, straight };
+        }
+    }
+
+    static void BuildCurbMerges(DistrictTrafficFlow flow, CityTrafficVehicle sedan, CityTrafficVehicle scooter, List<Lane> lanes,
+        IReadOnlyList<DistrictPlacedObstacle> obstacles, Dictionary<string, List<string>> parking, DistrictTrafficLamps lamps,
+        DistrictScooterVariants appearances, RideNavigationGraph navigation, DistrictWalkMap walkMap)
+    {
+        var options = new List<(RideCurbMergeSite site, CityTrafficVehicle prefab, CityTrafficVehicle donor, float progress, DistrictPlacedObstacle parked)>();
+        var carRoutes = flow.vehicles.Where(vehicle => vehicle.wheelbase > 2).ToArray();
+        var outer = lanes.Where(lane => lane.bike && lane.number == lane.Count).ToArray();
+        int examined = 0, nearMark = 0, raisedSidewalk = 0, blockedLane = 0, blockedAtRest = 0, linked = 0, obstructed = 0;
+        var blockedSites = new Dictionary<string, HashSet<string>>();
+        var approachRoom = new Dictionary<string, float>();
+        var scannedScooter = new HashSet<Lane>();
+        var carBodies = carRoutes.Select(actor => (actor.pathPoints, body: new Body(actor))).ToArray();
+        Physics.SyncTransforms();
+        var trials = navigation.ExperimentRoutes(point => flow.session.roadNetwork.IsDrivable(point, .35f) &&
+            !Physics.CheckSphere(point + Vector3.up * .65f, .4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            .Where(route => route.plan != null).Select(route => route.plan).ToArray();
+        foreach (var parked in obstacles.Where(item => item.placement.model == "ParkedSedan" && !parking.ContainsKey(item.placement.id)))
+        {
+            var placement = parked.placement;
+            var point = World(placement.point);
+            var forward = Quaternion.Euler(0, placement.yaw, 0) * Vector3.forward;
+            foreach (var lane in outer.Where(lane => lane.car).OrderBy(lane => lane.points.Min(sample => (sample - point).sqrMagnitude)))
+            {
+                int nearest = 1;
+                for (int i = 2; i < lane.points.Length - 1; i++)
+                    if ((lane.points[i] - point).sqrMagnitude < (lane.points[nearest] - point).sqrMagnitude) nearest = i;
+                if (TryAdd(lane, nearest, point, forward, placement.id, parked, sedan)) break;
+            }
+        }
+
+        foreach (var lane in outer.Where(lane => lane.car)) Scan(lane, sedan);
+        var selected = options.Where(option => option.parked != null && trials.Any(plan =>
+        {
+            float at = plan.FindDirectedStation(option.site.conflict, option.site.approach, 2.1f);
+            return at >= 23 && at < plan.Length - 20;
+        })).ToList();
+        foreach (var lane in outer)
+        {
+            if (new[] { 1, 2, 3 }.Any(part =>
+            {
+                int sample = Mathf.Clamp(lane.points.Length * part / 4, 1, lane.points.Length - 1);
+                var forward = (lane.points[sample] - lane.points[sample - 1]).normalized;
+                return trials.Any(plan => plan.FindDirectedStation(lane.points[sample], forward, 2.6f) >= 0);
+            }))
+            {
+                Scan(lane, scooter);
+                scannedScooter.Add(lane);
+            }
+        }
+
+        // The rolling trial can visit the whole district. Keep a sparse set of
+        // proven merge paths on long approaches outside the former trial routes.
+        foreach (var lane in outer)
+            if (!scannedScooter.Contains(lane) && Vector3.Distance(lane.points[0], lane.points[^1]) >= 47)
+                Scan(lane, scooter);
+        foreach (var candidate in options.Where(option => option.parked == null)
+                     .OrderByDescending(option => approachRoom[option.site.id]))
+        {
+            // The rolling trial can reach any road, so every proven merge path is kept as a
+            // site; the runtime scheduler chooses among them. Only near-duplicates are dropped.
+            if (selected.Count >= 80) break;
+            if (selected.Any(other => other.site.road == candidate.site.road &&
+                    Vector3.Dot(other.site.approach, candidate.site.approach) > .85f &&
+                    (other.site.path[0] - candidate.site.path[0]).sqrMagnitude < 20 * 20 ||
+                (other.site.path[0] - candidate.site.path[0]).sqrMagnitude < 12 * 12)) continue;
+            selected.Add(candidate);
+        }
+        foreach (var plan in trials)
+        {
+            var along = options
+                .Select(option => (option, at: plan.FindDirectedStation(option.site.conflict, option.site.approach, 2.1f)))
+                .Where(item => item.at >= 24 && item.at < plan.Length - 24).ToList();
+            var filled = selected.Select(option => plan.FindDirectedStation(option.site.conflict, option.site.approach, 2.1f))
+                .Where(station => station >= 24).ToList();
+            foreach (float fraction in new[] { .10f, .23f, .36f, .50f, .64f, .77f, .90f })
+            {
+                float target = plan.Length * fraction;
+                if (filled.Any(station => Mathf.Abs(station - target) < 37)) continue;
+                var choice = along.Where(candidate => Mathf.Abs(candidate.at - target) < 85 &&
+                        filled.All(station => Mathf.Abs(station - candidate.at) >= 37) &&
+                        selected.All(other => (other.site.path[0] - candidate.option.site.path[0]).sqrMagnitude > 9 * 9))
+                    .OrderBy(candidate => Mathf.Abs(candidate.at - target) + (candidate.option.prefab == sedan ? 0 : 30)).FirstOrDefault();
+                if (choice.option.site == null) continue;
+                selected.Add(choice.option);
+                filled.Add(choice.at);
+            }
+            foreach (var candidate in along.OrderByDescending(item => filled.Count == 0 ?
+                         plan.Length : filled.Min(station => Mathf.Abs(station - item.at))))
+            {
+                if (filled.Count >= 5) break;
+                if (filled.Any(station => Mathf.Abs(station - candidate.at) < 32) ||
+                    selected.Any(other => (other.site.path[0] - candidate.option.site.path[0]).sqrMagnitude <= 9 * 9)) continue;
+                selected.Add(candidate.option);
+                filled.Add(candidate.at);
+            }
+        }
+
+        void Scan(Lane lane, CityTrafficVehicle prefab)
+        {
+            float previous = 0;
+            for (int i = 2; i < lane.points.Length - 2; i++)
+            {
+                var centre = lane.points[i];
+                float fromStart = Vector3.Distance(centre, lane.points[0]);
+                if (fromStart < 6 || previous > 0 && fromStart - previous < 13) continue;
+                if (Vector3.Distance(centre, lane.points[^1]) < 13.5f) break;
+                float roadStation = Mathf.Lerp(lane.startStation, lane.stopStation, i / (float)(lane.points.Length - 1));
+                var section = lane.road.curve.AtDistance(roadStation);
+                var forward = (lane.points[i + 1] - lane.points[i - 1]).normalized;
+                float edge = lane.road.street.Shared ? section.width * .28f : lane.road.street.LaneWidth(section.width) * .5f + .75f;
+                foreach (float shoulder in new[] { -.45f, -.20f, .06f, .38f, .68f, .98f, 1.28f })
+                {
+                    bool car = prefab == sedan;
+                    var point = centre + CityRoadNetwork.Right(forward) * Mathf.Max(car ? 1.91f : 1.52f, edge + shoulder);
+                    if (!TryAdd(lane, i, point, forward, $"{(car ? "CM" : "SM")}-{lane.Id}-{i}", null, prefab)) continue;
+                    previous = fromStart;
+                    break;
+                }
+            }
+        }
+
+        var actors = new List<CityTrafficVehicle>();
+        foreach (var (site, prefab, donor, progress, parked) in selected)
+        {
+            var actor = Object.Instantiate(prefab, flow.transform);
+            bool isScooter = prefab == scooter;
+            actor.name = site.id + (isScooter ? " · 路側機車" : " · 路側轎車");
+            actor.session = flow.session;
+            actor.districtFlow = flow;
+            actor.curbMerge = site;
+            actor.pathPoints = donor.pathPoints;
+            actor.turns = donor.turns;
+            actor.pathYaw = donor.pathYaw;
+            actor.pathCurvature = donor.pathCurvature;
+            actor.initialProgress = progress;
+            actor.cruiseKph = donor.cruiseKph;
+            actor.followingTime = donor.followingTime;
+            actor.acceleration = donor.acceleration;
+            actor.braking = donor.braking;
+            actor.driverSeed = Seed + 701 * (actors.Count + 1);
+            string model = "Sedan";
+            if (isScooter) model = DistrictScooterVariants.Names[appearances.Apply(actor, actors.Count)];
+            else ApplyCarPaint(actor, actors.Count);
+            lamps.Install(actor, model, isScooter);
+            actor.Initialise();
+            actors.Add(actor);
+            if (parked != null)
+            {
+                parked.movingParking = true;
+                Object.DestroyImmediate(parked.visual);
+            }
+        }
+        flow.curbVehicles = actors.ToArray();
+        File.WriteAllLines("Personal/DistrictAuthoring/curb-merge-sites.txt",
+            new[] {
+                $"{actors.Count} sites from {options.Count} candidates across the district.",
+                $"Examined {examined}, near markings {nearMark}, raised sidewalks {raisedSidewalk}, lane conflicts {blockedLane}, parked footprint obstructions {blockedAtRest}, connected paths {linked}, obstructed paths {obstructed}."
+            }
+            .Concat(trials.Select((plan, index) => $"Route {(char)('A' + index)} · " + string.Join(", ", selected.Select(option =>
+                (option.site.id, at: plan.FindDirectedStation(option.site.conflict, option.site.approach, 2.1f)))
+                .Where(site => site.at >= 0).OrderBy(site => site.at).Select(site => $"{site.id} at {site.at:F0}m"))))
+            .Concat(options.Select(option => FormattableString.Invariant(
+                $"{(selected.Contains(option) ? "selected" : "spare")} · {option.site.id} · {option.site.road} · {option.site.path[0].x:F1},{option.site.path[0].z:F1} · continuation {option.donor.name}")))
+            .Concat(blockedSites.OrderByDescending(pair => pair.Value.Count)
+                .Select(pair => $"Obstacle {pair.Key} blocked {pair.Value.Count} distinct curb stations.")));
+
+        void NoteBlocker(string obstacle, string station)
+        {
+            if (!blockedSites.TryGetValue(obstacle, out var positions)) blockedSites[obstacle] = positions = new();
+            positions.Add(station);
+        }
+
+        bool TryAdd(Lane lane, int nearest, Vector3 point, Vector3 forward, string id, DistrictPlacedObstacle parked, CityTrafficVehicle prefab)
+        {
+            bool car = prefab == sedan;
+            var body = new Body(prefab);
+            var centre = lane.points[nearest];
+            var heading = (lane.points[nearest + 1] - lane.points[nearest - 1]).normalized;
+            var right = CityRoadNetwork.Right(heading);
+            float side = Vector3.Dot(point - centre, right);
+            if (side < (car ? 1.8f : 1.42f) || side > 5.8f || (centre - point).sqrMagnitude > 40 || Vector3.Dot(forward, heading) < .91f ||
+                Vector3.Distance(centre, lane.points[0]) < 5.5f || Vector3.Distance(centre, lane.points[^1]) < 13.5f) return false;
+            examined++;
+            float roadStation = Mathf.Lerp(lane.startStation, lane.stopStation, nearest / (float)(lane.points.Length - 1));
+            if (lane.road.street.surfaceMarks.Any(mark => (mark.kind is DistrictMarkKind.Crosswalk or DistrictMarkKind.StopLine) &&
+                (mark.station - roadStation) * (lane.forward ? 1 : -1) is > -7 and < 16)) { nearMark++; return false; }
+            bool hasSidewalk = DistrictRoadside.Sections(lane.road.street, lane.forward, Mathf.Max(0, roadStation - 8), roadStation + 15)
+                .Any(span => span.style.kind == DistrictRoadsideKind.Sidewalk);
+            if (hasSidewalk && !flow.session.roadNetwork.IsDrivable(point + right * (body.halfWidth + .13f), .12f))
+            { raisedSidewalk++; return false; }
+            var parkedEnvelope = new Envelope(point + forward * prefab.rearAxleZ, forward, body, .09f);
+            var area = new Rect(new Vector2(point.x, point.z) - Vector2.one * 22, Vector2.one * 44);
+            var nearby = obstacles.Where(item => item != parked && item.bounds.Overlaps(area))
+                .Select(item => (id: item.placement.id, envelope: new Envelope(item))).ToArray();
+            var parkedSweep = new Envelope(point + forward * prefab.rearAxleZ, forward, body, .12f);
+            foreach (var (obstacle, footprint) in nearby)
+            {
+                if (!parkedSweep.Intersects(footprint)) continue;
+                blockedAtRest++;
+                NoteBlocker(obstacle, id);
+                return false;
+            }
+            foreach (var (path, carBody) in carBodies)
+                for (int i = 1; i < path.Length; i++)
+                {
+                    if ((path[i] - point).sqrMagnitude > 8 * 8) continue;
+                    var direction = (path[Mathf.Min(i + 1, path.Length - 1)] - path[i - 1]).normalized;
+                    if (direction.sqrMagnitude < .5f || !parkedEnvelope.Intersects(new Envelope(path[i], direction, carBody, .08f))) continue;
+                    blockedLane++;
+                    return false;
+                }
+            for (int i = nearest + 1; i < lane.points.Length - 1; i++)
+            {
+                float ahead = Vector3.Dot(lane.points[i] - point, heading);
+                if (ahead < Mathf.Max(car ? 7.5f : 6.15f, side * 2.4f)) continue;
+                if (ahead > 14.5f || Vector3.Distance(lane.points[i], lane.points[^1]) < 6.5f) break;
+                foreach (var donor in car ? carRoutes : flow.vehicles)
+                {
+                    if (!FindContinuation(donor, lane.points[i], heading, out float station)) continue;
+                    linked++;
+                    donor.Sample(station, out var axle, out float yaw, out _);
+                    var exit = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                    var destination = axle - exit * prefab.rearAxleZ;
+                    var path = MergePath(point, forward, destination, exit);
+                    string blocker = MergePathBlocker(path, nearby, body, prefab.rearAxleZ);
+                    if (blocker != null) { obstructed++; NoteBlocker(blocker, id); continue; }
+                    float distance = 0;
+                    for (int j = 1; j < path.Length; j++)
+                    {
+                        distance += Vector3.Distance(path[j], path[j - 1]);
+                        if (Vector3.Dot(path[j] - centre, right) > body.halfWidth + .55f) continue;
+                        if (distance < 1) break;
+                        var box = prefab.GetComponent<BoxCollider>();
+                        if (!DistrictWalkBake.HasWalkPastParking(walkMap, point, Quaternion.LookRotation(forward), new Bounds(box.center, box.size))) return false;
+                        var conflict = centre + heading * Vector3.Dot(path[j] - centre, heading);
+                        approachRoom[id] = Mathf.Min(Vector3.Distance(conflict, lane.points[0]),
+                            Vector3.Distance(conflict, lane.points[^1]));
+                        options.Add((new RideCurbMergeSite { id = id, road = lane.road.street.id,
+                            parkedYaw = Quaternion.LookRotation(forward).eulerAngles.y,
+                            approach = heading, conflict = conflict, laneEntry = distance, path = path }, prefab, donor, station, parked));
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+
+    static bool FindContinuation(CityTrafficVehicle vehicle, Vector3 point, Vector3 heading, out float station)
+    {
+        station = 0;
+        const float tolerance = .95f;
+        float best = tolerance * tolerance, distance = 0;
+        var path = vehicle.pathPoints;
+        for (int i = 1; i < path.Length; i++)
+        {
+            Vector3 segment = path[i] - path[i - 1];
+            float length = segment.magnitude;
+            if (length > .001f && Vector3.Dot(segment / length, heading) > .96f)
+            {
+                float along = Mathf.Clamp(Vector3.Dot(point - path[i - 1], segment / length), 0, length);
+                float error = (point - path[i - 1] - segment * (along / length)).sqrMagnitude;
+                if (error < best) { best = error; station = distance + along; }
+            }
+            distance += length;
+        }
+        return best < tolerance * tolerance;
+    }
+
+    static Vector3[] MergePath(Vector3 from, Vector3 facing, Vector3 to, Vector3 exit)
+    {
+        float lead = Vector3.Distance(from, to) / 3;
+        var path = new Vector3[41];
+        for (int i = 0; i < path.Length; i++)
+        {
+            float t = i / (float)(path.Length - 1), u = 1 - t;
+            path[i] = u * u * u * from + 3 * u * u * t * (from + facing * lead) +
+                3 * u * t * t * (to - exit * lead) + t * t * t * to;
+        }
+        return path;
+    }
+
+    static string MergePathBlocker(Vector3[] path, (string id, Envelope envelope)[] nearby, Body body, float rearAxleZ)
+    {
+        for (int i = 0; i < path.Length; i++)
+        {
+            var forward = (path[Mathf.Min(i + 1, path.Length - 1)] - path[Mathf.Max(0, i - 1)]).normalized;
+            var vehicle = new Envelope(path[i] + forward * rearAxleZ, forward, body, .12f);
+            foreach (var (id, obstacle) in nearby)
+                if (vehicle.Intersects(obstacle)) return id;
+        }
+        return null;
     }
 
     static bool FitAroundParking(Lane lane, Body body, Pavement pavement)
@@ -540,36 +902,98 @@ internal static class DistrictTrafficBake
         });
     }
 
-    static List<Turn> FindLoop(Turn first, bool car, Body body, Func<Turn, bool> needsYield, System.Random random)
+    static HashSet<string> FindOuterRoads(IReadOnlyList<DistrictGeometry.Road> roads)
+    {
+        // Walk the outside face of the authored network. Spurs occur twice on that face
+        // and cannot contribute to a continuous route along the boundary.
+        var sides = roads.SelectMany(road => new[]
+        {
+            (from: road.street.start, road.street.id, section: road.curve.Sections[0], sign: 1),
+            (from: road.street.end, road.street.id, section: road.curve.Sections[^1], sign: -1)
+        }).ToArray();
+        var next = new int[sides.Length];
+        foreach (var junction in Enumerable.Range(0, sides.Length).GroupBy(index => sides[index].from))
+        {
+            var around = junction.OrderBy(index => Mathf.Atan2(sides[index].section.forward.y * sides[index].sign,
+                sides[index].section.forward.x * sides[index].sign)).ToArray();
+            for (int i = 0; i < around.Length; i++)
+                next[around[i] ^ 1] = around[(i + around.Length - 1) % around.Length];
+        }
+        var visited = new bool[sides.Length];
+        var outline = new List<string>();
+        double largest = 0;
+        for (int i = 0; i < sides.Length; i++)
+        {
+            if (visited[i]) continue;
+            var face = new List<string>();
+            double area = 0;
+            for (int edge = i; !visited[edge]; edge = next[edge])
+            {
+                visited[edge] = true;
+                face.Add(sides[edge].id);
+                var a = sides[edge].section.point;
+                var b = sides[edge ^ 1].section.point;
+                area += (double)a.x * b.y - (double)a.y * b.x;
+            }
+            if (Math.Abs(area) <= largest) continue;
+            largest = Math.Abs(area);
+            outline = face;
+        }
+        return outline.GroupBy(id => id).Where(group => group.Count() == 1).Select(group => group.Key).ToHashSet();
+    }
+
+    static List<Turn> FindLoop(Turn first, bool car, Body body, Func<Turn, bool> needsYield,
+        ILookup<Lane, Turn> arrivals, Dictionary<Turn, float> costs, float targetLength)
     {
         bool Usable(Turn turn) => (car ? turn.car : turn.bike) &&
             (!(turn.signal || needsYield(turn)) || turn.from.stepLength >
                 body.nose + turn.from.holdBack + Mathf.Max(.04f, body.tail - .95f) + .24f);
 
         if (!Usable(first)) return null;
-        var visited = new Dictionary<Lane, Turn> { [first.to] = null };
-        var queue = new Queue<Lane>();
-        queue.Enqueue(first.to);
-        while (queue.Count > 0)
+        var outgoing = Search(first.to, first.from, reverse: false);
+        var incoming = Search(first.from, first.to, reverse: true);
+        var viaLanes = outgoing.Keys.Where(incoming.ContainsKey).Select(lane =>
         {
-            var edge = queue.Dequeue();
-            foreach (var turn in edge.next.Where(Usable)
-                .OrderBy(_ => random.NextDouble()))
-            {
-                if (!visited.TryAdd(turn.to, turn)) continue;
-                if (turn.to == first.from)
-                {
-                    var loop = new List<Turn>();
-                    for (var current = turn; current != null; current = visited[current.from]) loop.Add(current);
-                    loop.Reverse();
-                    loop.Insert(0, first);
-                    float metres = loop.Sum(value => value.from.stepLength + Vector3.Distance(value.points[0], value.points[^1]));
-                    return loop.Count >= 4 && metres >= 105 ? loop : null;
-                }
-                queue.Enqueue(turn.to);
-            }
+            float length = first.metres + outgoing[lane].metres + incoming[lane].metres;
+            float cost = outgoing[lane].cost + incoming[lane].cost;
+            return (lane, length, score: Mathf.Abs(length - targetLength) + .25f * (cost - length));
+        }).Where(candidate => candidate.length >= 105).OrderBy(candidate => candidate.score);
+        foreach (var candidate in viaLanes)
+        {
+            var outbound = new List<Turn>();
+            for (var lane = candidate.lane; lane != first.to; lane = outgoing[lane].edge.from)
+                outbound.Add(outgoing[lane].edge);
+            outbound.Reverse();
+            outbound.Insert(0, first);
+            for (var lane = candidate.lane; lane != first.from; lane = incoming[lane].edge.to)
+                outbound.Add(incoming[lane].edge);
+            if (outbound.Count >= 4 && outbound.Select(turn => turn.from).Distinct().Count() == outbound.Count) return outbound;
         }
         return null;
+
+        Dictionary<Lane, (float cost, float metres, Turn edge)> Search(Lane start, Lane stop, bool reverse)
+        {
+            var paths = new Dictionary<Lane, (float cost, float metres, Turn edge)> { [start] = (0, 0, null) };
+            var open = new SortedSet<(float cost, int order, Lane lane)> { (0, 0, start) };
+            int order = 0;
+            while (open.Count > 0)
+            {
+                var current = open.Min;
+                open.Remove(current);
+                var path = paths[current.lane];
+                if (current.lane == stop || current.cost > path.cost) continue;
+                foreach (var turn in reverse ? arrivals[current.lane] : current.lane.next)
+                {
+                    if (!Usable(turn)) continue;
+                    var next = reverse ? turn.from : turn.to;
+                    float cost = path.cost + costs[turn];
+                    if (paths.TryGetValue(next, out var existing) && cost >= existing.cost) continue;
+                    paths[next] = (cost, path.metres + turn.metres, turn);
+                    open.Add((cost, ++order, next));
+                }
+            }
+            return paths;
+        }
     }
 
     static bool BuildPath(List<Turn> loop, Body body, Func<Turn, bool> needsYield, out Vector3[] points, out CityTrafficTurn[] turns,

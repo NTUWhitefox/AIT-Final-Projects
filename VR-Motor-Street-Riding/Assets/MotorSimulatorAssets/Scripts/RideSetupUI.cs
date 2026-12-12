@@ -22,10 +22,14 @@ namespace AIT.Riding
         RectTransform panel, pageRoot;
         Font font;
         Text title, status, help;
+        Text pilotDebugText, pilotTargetText;
+        Canvas pilotDebugCanvas, pilotTargetCanvas;
+        CanvasGroup contactPulse;
+        float nextPilotDebugUpdate;
         GameObject eventSystem;
         public RideControllerUI ControllerUI { get; private set; }
         bool menuWasHeld, anchored, startRequested, startNavigation, pickOrigin;
-        enum Page { Home, Settings, Navigation }
+        enum Page { Home, Settings, Navigation, Pilot }
         Page page;
         string message = "", profileName;
         float nextStatus, startRequestedAt;
@@ -85,7 +89,8 @@ namespace AIT.Riding
             session.Display.ReleaseDesktopPointer();
             startRequested = false;
             IsOpen = true;
-            page = session.Navigation && session.Navigation.Engaged ? Page.Navigation : Page.Home;
+            page = session.Pilot.Engaged ? Page.Pilot :
+                session.Navigation && session.Navigation.Engaged ? Page.Navigation : Page.Home;
             anchored = false;
             MenuCanvas.gameObject.SetActive(true);
             BuildPage(); PositionPanel();
@@ -126,6 +131,8 @@ namespace AIT.Riding
         }
         void LateUpdate()
         {
+            UpdateContactPulse();
+            UpdatePilotDebug();
             // XRI clicks on trigger RELEASE. EventSystem runs before Session.Update;
             // wait until the session has sampled that release before checking throttle.
             if (!startRequested) return;
@@ -154,29 +161,40 @@ namespace AIT.Riding
             {
                 Page.Settings => "設定",
                 Page.Navigation => session.Navigation.IsFixedRoute ? "固定路線測試" : "導航測試",
+                Page.Pilot => "實驗試跑",
                 _ => "騎行選單"
             };
             help.text = session.Display.Mode == RideDisplayMode.VR
                 ? page == Page.Settings ? "用控制器指向設定，滑動觸控板／搖桿捲動。"
                     : "控制器射線指向按鈕，按扳機選取。左 X 開啟／暫停。"
                 : page == Page.Settings ? "滑鼠滾輪可捲動設定。"
-                    : session.districtMap && session.districtMap.Available ? "滑鼠轉頭，C 回正，M 開啟地圖。Esc／P 暫停，F2 開選單。"
+                    : session.districtMap && session.districtMap.Available && session.CanUseDistrictMap
+                        ? "滑鼠轉頭，C 回正，M 開啟地圖。Esc／P 暫停，F2 開選單。"
                     : "滑鼠轉頭，C 回正。Esc／P 暫停，F2 開選單。";
+            if (page != Page.Settings && session.Display.Mode == RideDisplayMode.Desktop &&
+                session.Settings.inputSource == RideInputSource.Keyboard)
+                help.text += "\nS 輕煞，空白鍵重煞。";
             if (page == Page.Settings) { BuildSettings(); return; }
             if (page == Page.Navigation) { BuildNavigation(); return; }
+            if (page == Page.Pilot) { BuildPilot(); return; }
 
             var navigation = session.Navigation;
-            bool fixedRoute = navigation && navigation.FixedRouteAvailable;
-            AddButton("Start", "開始自由騎行", new Vector2(0, fixedRoute ? 146 : 130), new Vector2(650, 74), () =>
+            bool hasNavigation = navigation && navigation.Available && session.districtMap;
+            float y = hasNavigation ? 126 : 42;
+            HomeButton("Start", "開始自由騎行", () =>
             {
                 if (navigation) navigation.Cancel();
                 RequestStart();
             });
-            if (navigation && navigation.Available)
-                AddButton("NavigationTest", "導航測試", new Vector2(0, fixedRoute ? 52 : 23), new Vector2(650, 68), OpenPlanner);
-            if (fixedRoute)
-                AddButton("FixedRouteTest", "固定路線測試", new Vector2(0, -40), new Vector2(650, 68), OpenFixedRoute);
-            AddButton("Settings", "設定", new Vector2(0, fixedRoute ? -132 : -81), new Vector2(650, 68), () => ChangePage(Page.Settings));
+            if (hasNavigation) HomeButton("NavigationTest", "導航測試", OpenPlanner);
+            if (hasNavigation) HomeButton("ExperimentPilot", "實驗試跑", () => ChangePage(Page.Pilot));
+            HomeButton("Settings", "設定", () => ChangePage(Page.Settings));
+
+            void HomeButton(string id, string label, Action action)
+            {
+                AddButton(id, label, new Vector2(0, y), new Vector2(650, 68), action);
+                y -= 84;
+            }
         }
 
         void RequestStart(bool navigation = false)
@@ -212,6 +230,235 @@ namespace AIT.Riding
             ChangePage(Page.Navigation);
         }
 
+        void BuildPilot()
+        {
+            var pilot = session.Pilot;
+            if (!pilot.Engaged)
+            {
+                Label(pageRoot, $"本趟時間上限  {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}",
+                    new Vector2(0, 175), new Vector2(395, 55), 29);
+                AddButton("PilotTimeDown", "−30 秒", new Vector2(-255, 175), new Vector2(134, 52),
+                    () => { pilot.AdjustDuration(-1); BuildPage(); }).interactable = pilot.LimitSeconds > 30;
+                AddButton("PilotTimeUp", "+30 秒", new Vector2(255, 175), new Vector2(134, 52),
+                    () => { pilot.AdjustDuration(1); BuildPage(); });
+                if (pilot.CanUseLeadBrake)
+                {
+                    AddButton("PilotMixed", "混合事件  " + (pilot.MixedEnabled ? "開" : "關"),
+                        new Vector2(-167, 101), new Vector2(315, 58), () => { pilot.ToggleMixed(); BuildPage(); });
+                }
+                AddPilotDebugButton(new Vector2(pilot.CanUseLeadBrake ? 167 : 0, 101), new Vector2(315, 58));
+                if (pilot.CanUseLeadBrake)
+                {
+                    AddButton("PilotBlindSpot", "側後方事件  " + (pilot.BlindSpotEnabled ? "開" : "關"),
+                        new Vector2(-167, 33), new Vector2(315, 53), () => { pilot.ToggleBlindSpot(); BuildPage(); });
+                }
+                AddButton("PilotTimed", "計時自由騎行", new Vector2(0, -35), new Vector2(650, 58), () => PreparePilot(false));
+                AddButton("PilotRoute", "計時騎行 · 手機導航", new Vector2(0, -105), new Vector2(650, 58), () => PreparePilot(true));
+                AddButton("Back", "返回", new Vector2(0, -180), new Vector2(650, 53), () => ChangePage(Page.Home));
+                return;
+            }
+            if (pilot.UsesRoute && session.Navigation.Planning)
+            {
+                BuildPilotRoutes();
+                return;
+            }
+            string prefix = pilot.UsesRoute ? "導航試跑" : "計時自由騎行";
+            Label(pageRoot, $"{prefix} · {RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}",
+                new Vector2(0, 143), new Vector2(760, 60), 30);
+            if (pilot.Finished)
+                Label(pageRoot, pilot.UsesRoute ? NavigationResult(pilot.Result) : pilot.Result,
+                    new Vector2(0, 50), new Vector2(760, 83), 31);
+            else
+                AddButton("Start", pilot.Active ? "繼續試跑" : "開始試跑", new Vector2(0, 49), new Vector2(650, 68),
+                    () => RequestStart());
+            AddButton("PilotEnd", pilot.Finished ? "返回試跑選擇" : "結束本趟", new Vector2(0, -60), new Vector2(650, 68), LeavePilot);
+            if (!pilot.Finished) AddPilotDebugButton(new Vector2(-265, -166), new Vector2(275, 52));
+            if (pilot.DebugEnabled)
+                Label(pageRoot, DebugStatus(), new Vector2(pilot.Finished ? 0 : 145, -164), new Vector2(525, 110), 21);
+        }
+
+        void AddPilotDebugButton(Vector2 position, Vector2 size)
+        {
+            var pilot = session.Pilot;
+            AddButton("PilotDebug", "事件偵錯  " + (pilot.DebugEnabled ? "開" : "關"),
+                position, size, () => { pilot.ToggleDebug(); BuildPage(); });
+        }
+
+        void UpdatePilotDebug()
+        {
+            var pilot = session.Pilot;
+            bool visible = !IsOpen && session.Running && pilot.DebugEnabled;
+            if (!visible)
+            {
+                if (pilotDebugCanvas && pilotDebugCanvas.enabled) pilotDebugCanvas.enabled = false;
+                if (pilotTargetCanvas && pilotTargetCanvas.enabled) pilotTargetCanvas.enabled = false;
+                return;
+            }
+
+            if (!pilotDebugCanvas) BuildPilotDebug();
+            bool hasTarget = pilot.HasTarget;
+            if (!pilotDebugCanvas.enabled || Time.unscaledTime >= nextPilotDebugUpdate)
+            {
+                pilotDebugText.text = DebugStatus();
+                pilotDebugText.color = hasTarget ? new Color(1, .79f, .33f) : Color.white;
+                nextPilotDebugUpdate = Time.unscaledTime + .1f;
+            }
+            pilotDebugCanvas.enabled = true;
+            pilotTargetCanvas.enabled = hasTarget;
+            if (!hasTarget) return;
+            var camera = session.headCamera.transform;
+            Vector3 position = pilot.TargetPosition;
+            pilotTargetCanvas.transform.SetPositionAndRotation(position, camera.rotation);
+            pilotTargetCanvas.transform.localScale = Vector3.one * Mathf.Clamp(Vector3.Distance(position, camera.position) * .00054f, .001f, .014f);
+            pilotTargetText.text = pilot.BlindSpotEnabled ? $"▼ {pilot.TargetLabel}" : $"▼ {pilot.TargetLabel} #{pilot.Presented}";
+        }
+
+        string DebugStatus()
+        {
+            string contacts = $"人車碰撞 {session.ObstacleContacts}";
+            return session.Pilot.HasEvents ? $"{session.Pilot.DebugStatus}\n{contacts}" : contacts;
+        }
+
+        void UpdateContactPulse()
+        {
+            const float duration = .52f;
+            float age = Time.unscaledTime - session.LastContactAt;
+            if (IsOpen || !session.Running || age >= duration)
+            {
+                if (contactPulse) contactPulse.gameObject.SetActive(false);
+                return;
+            }
+
+            if (!contactPulse) BuildContactPulse();
+            contactPulse.gameObject.SetActive(true);
+            contactPulse.alpha = .92f * (1 - Mathf.SmoothStep(0, 1, age / duration));
+        }
+
+        void BuildContactPulse()
+        {
+            bool vr = session.Display.Mode == RideDisplayMode.VR;
+            var size = new Vector2(214, 46);
+            var root = Rect("Ride contact feedback", vr ? session.headCamera.transform : null, Vector2.zero, size);
+            var canvas = root.gameObject.AddComponent<Canvas>();
+            canvas.renderMode = vr ? RenderMode.WorldSpace : RenderMode.ScreenSpaceOverlay;
+            canvas.worldCamera = session.headCamera;
+            canvas.sortingOrder = 46;
+            var scaler = root.gameObject.AddComponent<CanvasScaler>();
+            if (vr)
+            {
+                root.localPosition = new Vector3(0, -.18f, 1.15f);
+                root.localScale = Vector3.one * .00115f;
+                scaler.dynamicPixelsPerUnit = 10;
+            }
+            else
+            {
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1440, 810);
+                scaler.matchWidthOrHeight = .5f;
+            }
+            var line = Rect("Contact badge", root, Vector2.zero, size);
+            if (!vr) line.anchorMin = line.anchorMax = new Vector2(.5f, .22f);
+            var background = line.gameObject.AddComponent<Image>();
+            background.color = new Color(.24f, .075f, .05f, .92f);
+            background.raycastTarget = false;
+            foreach (int side in new[] { -1, 1 })
+            {
+                var accent = Rect("Contact accent", line, new Vector2(side * (size.x / 2 - 2), 0), new Vector2(4, size.y));
+                var image = accent.gameObject.AddComponent<Image>();
+                image.color = new Color(1, .53f, .33f, 1);
+                image.raycastTarget = false;
+            }
+            Label(line, "碰撞", Vector2.zero, size - new Vector2(20, 0), 24);
+            contactPulse = root.gameObject.AddComponent<CanvasGroup>();
+            contactPulse.interactable = contactPulse.blocksRaycasts = false;
+        }
+
+        void BuildPilotDebug()
+        {
+            bool vr = session.Display.Mode == RideDisplayMode.VR;
+            var size = new Vector2(480, 149);
+            var root = Rect("Pilot event debug", vr ? session.headCamera.transform : null, Vector2.zero, size);
+            pilotDebugCanvas = root.gameObject.AddComponent<Canvas>();
+            pilotDebugCanvas.enabled = false;
+            pilotDebugCanvas.sortingOrder = 45;
+            var scaler = root.gameObject.AddComponent<CanvasScaler>();
+            RectTransform panel;
+            if (vr)
+            {
+                pilotDebugCanvas.renderMode = RenderMode.WorldSpace;
+                pilotDebugCanvas.worldCamera = session.headCamera;
+                root.localPosition = new Vector3(.32f, .31f, 1.35f);
+                root.localScale = Vector3.one * .0012f;
+                scaler.dynamicPixelsPerUnit = 10;
+                panel = Rect("Panel", root, Vector2.zero, size);
+            }
+            else
+            {
+                pilotDebugCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                scaler.referenceResolution = new Vector2(1440, 810);
+                scaler.matchWidthOrHeight = .5f;
+                panel = Rect("Panel", root, Vector2.zero, size);
+                panel.anchorMin = panel.anchorMax = panel.pivot = Vector2.one;
+                panel.anchoredPosition = new Vector2(-20, -20);
+            }
+            var background = panel.gameObject.AddComponent<Image>();
+            background.color = new Color(.038f, .055f, .075f, .91f);
+            background.raycastTarget = false;
+            pilotDebugText = Label(panel, "", Vector2.zero, size - new Vector2(32, 14), 23);
+            pilotDebugText.alignment = TextAnchor.MiddleLeft;
+
+            var marker = Rect("Pilot event target", session.vehicleRoot, Vector2.zero, new Vector2(145, 42));
+            pilotTargetCanvas = marker.gameObject.AddComponent<Canvas>();
+            pilotTargetCanvas.renderMode = RenderMode.WorldSpace;
+            pilotTargetCanvas.worldCamera = session.headCamera;
+            var labelBackground = marker.gameObject.AddComponent<Image>();
+            labelBackground.color = new Color(.11f, .076f, .023f, .94f);
+            labelBackground.raycastTarget = false;
+            pilotTargetText = Label(marker, "", Vector2.zero, marker.sizeDelta, 23);
+            pilotTargetText.color = new Color(1, .79f, .33f);
+        }
+
+        void PreparePilot(bool phoneRoute)
+        {
+            session.Pilot.Prepare(phoneRoute);
+            ChangePage(Page.Pilot);
+        }
+
+        void LeavePilot()
+        {
+            bool resetCurb = session.Pilot.CurbMerge != null;
+            session.Pilot.Close("operator_end");
+            session.Navigation.Cancel();
+            if (resetCurb) session.ResetToStage(session.StageIndex);
+            ChangePage(Page.Pilot);
+        }
+
+        void BuildPilotRoutes()
+        {
+            var pilot = session.Pilot;
+            var trial = session.Navigation;
+            RoutePreview();
+            const float right = 264;
+            Label(pageRoot, "首段導航", new Vector2(right, 169), new Vector2(314, 44), 29);
+            string detail = trial.Selected == null ? "目前找不到可用的首段路線" :
+                $"約 {trial.Selected.Length:0} 公尺\n抵達即換下一站\n本趟時間 {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}";
+            Label(pageRoot, detail, new Vector2(right, 59), new Vector2(315, 102), 23);
+            AddButton("NavigationStart", "開始試跑", new Vector2(right, -105), new Vector2(300, 58),
+                () => RequestStart(navigation: true)).interactable = trial.CanLaunch;
+            AddButton("Back", "返回", new Vector2(right, -179), new Vector2(300, 50), LeavePilot);
+        }
+
+        RectTransform RoutePreview()
+        {
+            var bounds = session.districtMap.worldBounds;
+            float aspect = bounds.width / bounds.height;
+            float height = Mathf.Min(426, 542 / aspect);
+            var target = Rect("Route preview", pageRoot, new Vector2(-175, 2), new Vector2(height * aspect, height));
+            RideNavigationMap.Create(target, session.districtMap, session.Navigation.Selected?.Path).Show(bounds, aspect);
+            return target;
+        }
+
         void BuildNavigation()
         {
             var trial = session.Navigation;
@@ -220,18 +467,16 @@ namespace AIT.Riding
             {
                 if (trial.CanStart)
                     AddButton("Start", "繼續本趟", new Vector2(0, 122), new Vector2(650, 70), () => RequestStart());
-                else Label(pageRoot, trial.Result, new Vector2(0, 122), new Vector2(780, 74), 34);
+                else Label(pageRoot, NavigationResult(trial.Result), new Vector2(0, 122), new Vector2(780, 86), 31);
                 AddButton("NavigationTest", "選擇新路線", new Vector2(0, 16), new Vector2(650, 68), OpenPlanner);
                 AddButton("Back", "結束本趟", new Vector2(0, -88), new Vector2(650, 68), LeavePlanner);
                 return;
             }
 
             var map = session.districtMap;
-            float aspect = map.worldBounds.width / map.worldBounds.height;
-            float height = Mathf.Min(426, 542 / aspect);
-            float width = height * aspect;
-            var target = Rect("Route preview", pageRoot, new Vector2(-175, 2), new Vector2(width, height));
-            RideNavigationMap.Create(target, map, trial.Selected?.Path).Show(map.worldBounds, aspect);
+            var target = RoutePreview();
+            float width = target.sizeDelta.x;
+            float height = target.sizeDelta.y;
             for (int i = 0; i < map.teleportPoints.Length; i++)
             {
                 int index = i;
@@ -280,13 +525,16 @@ namespace AIT.Riding
             {
                 if (trial.CanStart)
                     AddButton("Start", "繼續本趟", new Vector2(0, 122), new Vector2(650, 70), () => RequestStart());
-                else Label(pageRoot, trial.Result, new Vector2(0, 122), new Vector2(780, 74), 34);
+                else Label(pageRoot, NavigationResult(trial.Result), new Vector2(0, 122), new Vector2(780, 86), 31);
                 AddButton("FixedRouteRestart", "從起點重跑", new Vector2(0, 16), new Vector2(650, 68), OpenFixedRoute);
             }
             AddButton("Back", trial.Planning ? "返回" : "結束本趟", new Vector2(0, -88), new Vector2(650, 68), LeavePlanner);
         }
 
         static string PointLabel(int index) => index < 0 ? "未選" : (index + 1).ToString();
+
+        string NavigationResult(string message) => string.IsNullOrEmpty(session.Navigation.ScoreLabel)
+            ? message : $"{message}\n{session.Navigation.ScoreLabel}";
 
         void BuildSettings()
         {
@@ -501,6 +749,9 @@ namespace AIT.Riding
         void OnDestroy()
         {
             if (MenuCanvas) Release(MenuCanvas.gameObject);
+            if (pilotDebugCanvas) Release(pilotDebugCanvas.gameObject);
+            if (pilotTargetCanvas) Release(pilotTargetCanvas.gameObject);
+            if (contactPulse) Release(contactPulse.gameObject);
             if (eventSystem) Release(eventSystem);
             if (font) Release(font);
         }

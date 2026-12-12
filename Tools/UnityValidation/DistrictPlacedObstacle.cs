@@ -10,6 +10,8 @@ internal sealed class DistrictPlacedObstacle
     public readonly Bounds localBounds;
     public readonly Vector2[] outline;
     public readonly Rect bounds;
+    public GameObject visual;
+    public bool movingParking;
 
     public DistrictPlacedObstacle(DistrictBuilding placement, DistrictBuildingModel model)
     {

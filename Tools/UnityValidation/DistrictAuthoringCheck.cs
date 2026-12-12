@@ -409,9 +409,14 @@ public static class DistrictAuthoringCheck
         }
         signals.Advance(signals.phaseA.Green);
         Require(signals.ReadSignal(a.id) == PreviewSignalColour.Amber, "Phase A skipped its amber.");
-        signals.Advance(signals.phaseA.Amber + signals.phaseA.Clearance + 10);
+        signals.Advance(signals.phaseA.Amber + signals.phaseA.Clearance + .5f);
         Require(signals.ReadSignal(a.id) == PreviewSignalColour.Red && signals.ReadSignal(b.id) == PreviewSignalColour.Red,
-            "The conflicting phase turned green before the junction cleared.");
+            "The clearance grace period did not protect the occupied junction.");
+        signals.Advance(2);
+        var waiting = new GameObject("Waiting junction probe");
+        Require(signals.ReadSignal(b.id) == PreviewSignalColour.Green && !signals.TryEnter(b.id, waiting),
+            "The signal must resume cycling without granting entry into the occupied junction.");
+        Object.DestroyImmediate(waiting);
         signals.Leave(car);
         signals.Advance(.1f);
         Require(signals.ReadSignal(b.id) == PreviewSignalColour.Green && signals.TryEnter(b.id, car),

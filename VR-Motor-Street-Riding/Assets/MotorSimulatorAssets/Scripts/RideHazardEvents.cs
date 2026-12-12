@@ -15,6 +15,7 @@ namespace AIT.Riding
         public Vector3 approach, conflict;
         public float halfLane, speed;
         public Vector3[] path;
+        public Vector3[] occluderEdges;
         public float rollDistance;
         public bool indicate;
         public int roadsideGroup;
@@ -69,7 +70,7 @@ namespace AIT.Riding
             if (name == "pause" && active != null) Finish("interrupted");
         }
 
-        bool WantEvents => ride.Settings.hazardEventsEnabled &&
+        bool WantEvents => !ride.Pilot.Engaged && ride.Settings.hazardEventsEnabled &&
             (!ride.Navigation || !ride.Navigation.Engaged || ride.Navigation.FixedRouteActive);
 
         void ResetSites()
@@ -283,9 +284,8 @@ namespace AIT.Riding
             }
             if (traffic.HazardTouchesRider(actor))
             {
-                NotifyContact(actor);
-                ride.Pause("碰到前方障礙物");
-                return;
+                ride.RegisterContact(actor.body);
+                if (active == null) return;
             }
             if ((next - target).sqrMagnitude < .000001f && ++active.segment == site.path.Length) Finish("cleared");
         }

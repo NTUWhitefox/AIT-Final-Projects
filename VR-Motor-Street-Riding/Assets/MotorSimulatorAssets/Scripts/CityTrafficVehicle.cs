@@ -42,6 +42,7 @@ namespace AIT.Riding
         public Material litIndicatorMaterial;
         public float followingTime;
         public int driverSeed;
+        [SerializeReference, HideInInspector] public RideCurbMergeSite curbMerge;
         public float Speed { get; private set; }
         public float Progress { get; private set; }
         public float ReservedApproachYaw { get; private set; }
@@ -53,11 +54,19 @@ namespace AIT.Riding
         bool previousBrake;
         int previousIndicator;
         bool lampsSet;
+        float studyBrakeSpeed = float.PositiveInfinity;
+        float studyCruiseSpeed = float.PositiveInfinity;
+        float studyBrakeRate;
+        float studyPassStart, studyPassOffset, studyPassHold, studyClearedJunctionUntil;
+        const float StudyPassTransition = 6f;
+        internal bool StudyOvertaking { get; private set; }
+        internal bool HasStudyCruise => !float.IsPositiveInfinity(studyCruiseSpeed);
         CityTrafficVehicle[] fleet;
         CityJunction reserved;
         DistrictSignalController reservedSignal;
         CityTrafficTurn reservedTurn;
         float reservedStop;
+        float trafficRoom;
         internal bool AdvancingThrough(CityTrafficTurn turn)
         {
             if (reservedTurn == null || Progress <= reservedStop + .55f || Speed <= 1.1f) return false;
@@ -65,6 +74,31 @@ namespace AIT.Riding
                 ? reservedSignal == turn.signal && reservedTurn.signalStream == turn.signalStream
                 : reserved == turn.junction && turn.movementId != 0 && reservedTurn.movementId == turn.movementId;
         }
+
+        internal bool CanFollowThroughSignal(CityTrafficTurn turn)
+        {
+            if (!AdvancingThrough(turn)) return false;
+            // On a bend, leave the crossing to the leader until it reaches the exit.
+            return turn.permitsFollowingInJunction || releaseAt - Progress <= 1 &&
+                HasRoomToClearExit(releaseAt - Progress);
+        }
+
+        internal bool HasRoomToClearExit(float distance) => Speed > 1.25f && trafficRoom >= distance + .5f;
+
+        internal bool HasClearedConflict(CityTrafficVehicle entering, CityTrafficTurn turn, CityTrafficTurn clearingTurn)
+        {
+            return districtFlow && entering.districtFlow == districtFlow && reservedTurn == clearingTurn &&
+                Progress > reservedStop + .05f && districtFlow.ConflictCleared(entering, turn, this, clearingTurn,
+                    Progress - reservedStop + clearingTurn.stop);
+        }
+
+        internal bool CanClearSignalConflict(CityTrafficVehicle entering, CityTrafficTurn turn)
+        {
+            return districtFlow && entering.districtFlow == districtFlow && reservedTurn != null &&
+                reservedSignal && reservedSignal == turn.signal && Progress > reservedStop + .05f &&
+                districtFlow.ClearsBeforeArrival(entering, turn, this, reservedTurn, Progress - reservedStop + reservedTurn.stop, trafficRoom);
+        }
+
         float releaseAt;
         MaterialPropertyBlock lampProperties;
         Transform motionVisual;
@@ -120,10 +154,24 @@ namespace AIT.Riding
         void ResetRoute()
         {
             ReleaseReservation();
+            ClearStudyBrake();
+            ClearStudyCruise();
+            studyPassOffset = 0;
+            StudyOvertaking = false;
+            studyClearedJunctionUntil = 0;
+            trafficRoom = 0;
             Progress = initialProgress; Speed = SteeringDegrees = 0;
             if (steeringAssembly) steeringAssembly.localRotation = Quaternion.identity;
             if (leaningVisual) leaningVisual.localRotation = Quaternion.identity;
-            if (distances != null) SetPose(Progress);
+            if (curbMerge != null)
+            {
+                curbMerge.Reset();
+                transform.SetPositionAndRotation(curbMerge.path[0], Quaternion.Euler(0, curbMerge.parkedYaw, 0));
+                previousPosition = transform.position;
+                previousRotation = transform.rotation;
+                if (motionVisual) motionVisual.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            }
+            else if (distances != null) SetPose(Progress);
             lampsSet = false;
             if (lamps != null) Lamps(false, 0);
         }
@@ -136,6 +184,18 @@ namespace AIT.Riding
             reservedTurn = null;
         }
         public void Sample(float progress, out Vector3 rearAxle, out float yaw, out float curvature)
+        {
+            SampleRoute(progress, out rearAxle, out yaw, out curvature);
+            if (studyPassOffset == 0) return;
+            float offset = StudyPassingOffset(progress);
+            if (Mathf.Abs(offset) < .001f) return;
+            var forward = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+            rearAxle += CityRoadNetwork.Right(forward) * offset;
+            float slope = (StudyPassingOffset(progress + .25f) - StudyPassingOffset(progress - .25f)) / .5f;
+            yaw += Mathf.Atan(slope) * Mathf.Rad2Deg;
+        }
+
+        void SampleRoute(float progress, out Vector3 rearAxle, out float yaw, out float curvature)
         {
             float s = Mathf.Repeat(progress, Length);
             int index = Array.BinarySearch(distances, s);
@@ -160,28 +220,227 @@ namespace AIT.Riding
             var rotation = Quaternion.Euler(0, yaw, 0);
             transform.SetPositionAndRotation(rear - rotation * Vector3.forward * rearAxleZ, rotation);
         }
-        CityTrafficTurn NextTurn(out float lap, out int index)
+        CityTrafficTurn NextTurn(float progress, out float lap, out int index)
         {
-            float currentLap = Mathf.Floor(Progress / Length) * Length;
+            float currentLap = Mathf.Floor(progress / Length) * Length;
             for (index = 0; index < turns.Length; index++)
             {
                 var turn = turns[index];
-                if (currentLap + (districtFlow ? turn.clear : turn.end + 2) >= Progress) { lap = currentLap; return turn; }
+                if (currentLap + (districtFlow ? turn.clear : turn.end + 2) >= progress) { lap = currentLap; return turn; }
             }
             index = 0;
             lap = currentLap + Length; return turns[0];
         }
+
+        internal bool ClearStraightAhead()
+            => CanBrakeFrom(Progress, Speed);
+
+        internal bool CanBrakeFrom(float progress, float speed)
+        {
+            if (turns is not { Length: > 0 } || Length <= 0) return false;
+            var turn = NextTurn(progress, out float lap, out _);
+            float lookAhead = Mathf.Max(6, speed * 1.25f + 1);
+            if (lap + turn.start - progress < lookAhead ||
+                turn.signal && turn.signal.ReadSignal(turn.signalApproach) != PreviewSignalColour.Green &&
+                lap + turn.stop - progress < lookAhead) return false;
+            Sample(progress, out _, out float currentYaw, out float currentCurve);
+            Sample(progress + lookAhead, out _, out float yaw, out float curve);
+            return Mathf.Abs(Mathf.DeltaAngle(currentYaw, yaw)) < 11 &&
+                Mathf.Abs(currentCurve) < .034f && Mathf.Abs(curve) < .034f;
+        }
+
+        internal bool CanStage => isActiveAndEnabled && !reserved && !reservedSignal && distances != null &&
+            (curbMerge == null || curbMerge.Joined) && !StudyPassActive;
+
+        internal bool StudyCanApproach(float progress, float travel)
+        {
+            if (turns is not { Length: > 0 }) return true;
+            var turn = NextTurn(progress, out float lap, out _);
+            float stop = lap + turn.stop;
+            // A staged actor has no junction reservation. Starting beyond the
+            // stop line leaves the regular traffic controller unable to enter.
+            if ((turn.signal || turn.junction) && progress > stop + .05f)
+            {
+                if (progress < lap + turn.end + .60f) return false;
+                turn = NextTurn(lap + turn.clear + .01f, out lap, out _);
+                stop = lap + turn.stop;
+            }
+            return !turn.signal || stop > progress + travel ||
+                turn.signal.ReadSignal(turn.signalApproach) == PreviewSignalColour.Green;
+        }
+
+        internal bool StudyPassActive => studyPassOffset != 0 &&
+            Progress < studyPassStart + studyPassHold + StudyPassTransition;
+
+        float StudyPassingOffset(float progress)
+        {
+            float station = progress - studyPassStart;
+            // Blend onto the passing line over the approach, so an actor fed in from
+            // upstream follows its own lane until the encounter road.
+            float entry = station < 0 ? Mathf.Clamp01(1 + station / StudyPassTransition) : 1;
+            float exit = (studyPassHold + StudyPassTransition - station) / StudyPassTransition;
+            return studyPassOffset * Mathf.SmoothStep(0, 1, entry) * Mathf.SmoothStep(0, 1, Mathf.Clamp01(exit));
+        }
+
+        internal void SetStudyPass(float start, float offset, float hold)
+        {
+            studyPassStart = start;
+            studyPassOffset = Mathf.Abs(offset) < .06f ? 0 : offset;
+            studyPassHold = hold;
+        }
+
+        internal bool StudyPassFitsRoad(CityRoadNetwork road)
+        {
+            if (!road || turns is not { Length: > 0 }) return false;
+            if (studyPassOffset == 0) return true;
+            SampleRoute(studyPassStart, out _, out float initialYaw, out _);
+            float length = studyPassHold + 2 * StudyPassTransition;
+            int samples = Mathf.CeilToInt(length / .75f);
+            for (int i = 0; i <= samples; i++)
+            {
+                float along = length * i / samples - StudyPassTransition;
+                Sample(studyPassStart + along, out var axle, out float yaw, out _);
+                var rotation = Quaternion.Euler(0, yaw, 0);
+                if ((along >= 0 && along <= studyPassHold && Mathf.Abs(Mathf.DeltaAngle(initialYaw, yaw)) > 34) ||
+                    !road.IsDrivable(axle, .48f) || !road.IsDrivable(axle + rotation * Vector3.forward * wheelbase, .48f))
+                    return false;
+            }
+            return true;
+        }
+
+        internal void CancelUnstartedStudyPass() => studyPassOffset = 0;
+
+        internal float StudyRoadLength(float progress, NavigationLine route, float routeStart, float length)
+        {
+            if (Length <= 0 || turns is not { Length: > 0 }) return 0;
+            progress = Mathf.Repeat(progress, Length);
+            for (int lap = 0; lap <= Mathf.CeilToInt((progress + length) / Length); lap++)
+                foreach (var turn in turns)
+                {
+                    float stop = lap * Length + turn.stop;
+                    if ((turn.signal || turn.junction) && stop >= progress - .1f && stop <= progress + length + .5f)
+                        length = Mathf.Max(0, stop - progress - .5f);
+                }
+            float clear = 0;
+            for (float offset = 0; ; offset += 2)
+            {
+                float distance = Mathf.Min(length, offset);
+                Sample(progress + distance, out var point, out var yaw, out _);
+                float station = routeStart + distance;
+                var from = route.At(station - .5f);
+                var heading = (route.At(station + .5f) - from).normalized;
+                if ((point - route.At(station)).sqrMagnitude > 1.25f * 1.25f ||
+                    Vector3.Dot(Quaternion.Euler(0, yaw, 0) * Vector3.forward, heading) < .965f)
+                    return clear;
+                if (distance >= length) return length;
+                clear = distance;
+            }
+        }
+
+        internal bool FindStudyProgress(Vector3 position, Vector3 forward, out float progress)
+            => FindStudyProgress(position, forward, .7f, 4, out progress);
+
+        internal bool FindOvertakingProgress(Vector3 position, Vector3 forward, out float progress)
+            => FindStudyProgress(position, forward, 2.1f, 14, out progress);
+
+        bool FindStudyProgress(Vector3 position, Vector3 forward, float tolerance, float sampleRadiusSquared, out float progress)
+        {
+            progress = 0;
+            float best = tolerance * tolerance;
+            for (int i = 1; i < pathPoints.Length; i++)
+            {
+                var start = pathPoints[i - 1];
+                if ((start - position).sqrMagnitude > sampleRadiusSquared) continue;
+                var segment = pathPoints[i] - start;
+                if (segment.sqrMagnitude < .0001f || Vector3.Dot(segment.normalized, forward) < .97f) continue;
+                float t = Mathf.Clamp01(Vector3.Dot(position - start, segment) / segment.sqrMagnitude);
+                float error = (start + segment * t - position).sqrMagnitude;
+                if (error >= best) continue;
+                progress = Mathf.Lerp(distances[i - 1], distances[i], t);
+                best = error;
+            }
+            return best < tolerance * tolerance;
+        }
+
+        internal void StageForStudy(float progress, float speed)
+        {
+            ClearStudyBrake();
+            studyCruiseSpeed = speed;
+            studyClearedJunctionUntil = 0;
+            Progress = progress;
+            Speed = speed;
+            trafficRoom = 0;
+            SetPose(progress);
+            Lamps(false, 0);
+        }
+
+        internal void ClearStudyCruise() => studyCruiseSpeed = float.PositiveInfinity;
+        internal void SetStudyCruise(float speed) => studyCruiseSpeed = speed;
+        internal void HoldStudyCruise() => studyCruiseSpeed = Speed;
+        internal void PaceStudyOvertake(float speed)
+        {
+            if (!StudyOvertaking && turns is { Length: > 0 })
+            {
+                var completed = NextTurn(Progress, out float lap, out _);
+                if (Progress >= lap + completed.end + .60f)
+                    studyClearedJunctionUntil = lap + completed.clear + .01f;
+            }
+            StudyOvertaking = true;
+            SetStudyCruise(speed);
+        }
+
+        internal void EndStudyOvertake()
+        {
+            StudyOvertaking = false;
+            ClearStudyCruise();
+        }
+
+        internal void ApplyStudyBrake(float targetSpeed)
+        {
+            studyBrakeSpeed = targetSpeed;
+            studyBrakeRate = 0;
+        }
+
+        internal void ClearStudyBrake() => studyBrakeSpeed = float.PositiveInfinity;
+        internal static float RampStudyBrake(float rate, float dt) => Mathf.MoveTowards(rate, 5, 12 * dt);
         void FixedUpdate()
         {
-            if (distances == null) return;
+            if (distances == null || curbMerge != null && !curbMerge.Joined) return;
             previousPosition = transform.position;
             previousRotation = transform.rotation;
             if (session && !session.Running) return;
             if ((reserved || reservedSignal) && Progress > releaseAt) ReleaseReservation();
-            var turn = NextTurn(out float lap, out int index);
+            var turn = NextTurn(Mathf.Max(Progress, studyClearedJunctionUntil), out float lap, out int index);
             float usable = districtFlow ? DistrictTravelLimit(turn, lap) : PreviewTravelLimit(turn, lap);
+            trafficRoom = usable;
             Drive(turn, lap, index, usable);
+            if (studyPassOffset != 0 && !StudyPassActive) studyPassOffset = 0;
         }
+
+        internal void MoveFromParking(Vector3 point, Quaternion rotation, float speed, int indicator)
+        {
+            previousPosition = transform.position;
+            previousRotation = transform.rotation;
+            Vector3 displacement = point - previousPosition;
+            float travelled = displacement.magnitude * (Vector3.Dot(displacement, rotation * Vector3.forward) < 0 ? -1 : 1);
+            float curve = Mathf.Abs(travelled) > .001f
+                ? Mathf.DeltaAngle(previousRotation.eulerAngles.y, rotation.eulerAngles.y) * Mathf.Deg2Rad / travelled : 0;
+            bool brakingNow = speed < Speed - .01f;
+            Speed = speed;
+            transform.SetPositionAndRotation(point, rotation);
+            AnimateWheels(travelled, curve);
+            Lamps(brakingNow, indicator);
+        }
+
+        internal void JoinFromParking(float speed)
+        {
+            Speed = speed;
+            Progress = initialProgress;
+            MoveTo(Progress);
+            Lamps(false, 0);
+        }
+
+        internal void ParkingIndicator(bool indicate) => Lamps(false, indicate ? -1 : 0);
 
         void LateUpdate()
         {
@@ -238,20 +497,20 @@ namespace AIT.Riding
         {
             float ahead = stop - Progress;
             bool holds = reservedSignal == turn.signal && reservedTurn == turn;
-            if (holds && ahead < -.035f) return usable;
+            if (holds && ahead < -.005f) return usable;
             var colour = turn.signal.ReadSignal(turn.signalApproach);
             float amberLeft = colour == PreviewSignalColour.Amber ? turn.signal.AmberRemaining(turn.signalApproach) : 0;
             bool continueOnYellow = ContinuesOnYellow(ahead, Speed, amberLeft, yellowCommitSeconds);
             bool mayEnter = colour == PreviewSignalColour.Green || continueOnYellow;
-            // Ask near the line, so a queued actor does not hold the intersection while still approaching it.
-            if (mayEnter && ahead > Mathf.Max(1.1f, Speed * .55f)) return usable;
+            // Plan the yield from a normal braking distance. Acquire a reservation only near the line.
+            float approachDistance = Speed * Speed / (2 * braking) + Speed * followingTime + 2.5f;
+            if (mayEnter && ahead > approachDistance) return usable;
             float room = Mathf.Max(0, ahead);
+            bool reserve = ahead <= Mathf.Max(.55f, Speed * .18f);
             if (mayEnter && usable > room + .12f && districtFlow.PassageClear(this, lap + turn.clear, turn) &&
-                (!string.IsNullOrEmpty(turn.signalStream) ? turn.signal.TryEnterTraffic(turn, this, continueOnYellow) :
-                    string.IsNullOrEmpty(turn.signalMovement)
-                    ? turn.signal.TryEnter(turn.signalApproach, this, continueOnYellow)
-                    : turn.signal.TryEnterMovement(turn.signalMovement, this, continueOnYellow)))
+                turn.signal.TrafficEntryAllowed(turn, this, continueOnYellow, reserve))
             {
+                if (!reserve) return usable;
                 reservedSignal = turn.signal;
                 reservedTurn = turn;
                 reservedStop = stop;
@@ -269,27 +528,55 @@ namespace AIT.Riding
             return arrival <= willingness && arrival + .25f < remaining;
         }
 
-        void Drive(CityTrafficTurn turn, float lap, int turnIndex, float usable)
+        internal float StudyOvertakePaceLimit(float progress, float requestedSpeed)
         {
-            float target = cruiseKph / 3.6f;
-            if (turn.streetSpeed > 0) target = Mathf.Min(target, turn.streetSpeed);
-            if (turn.cornerSpeed > 0 && Progress < lap + turn.end)
-                target = Mathf.Min(target, Mathf.Sqrt(turn.cornerSpeed * turn.cornerSpeed + 2 * braking * Mathf.Max(0, lap + turn.start - Progress)));
-            // Brake before the bend, using a 1.8 m/s² preview lateral envelope.
+            if (turns is not { Length: > 0 }) return requestedSpeed;
+            var turn = NextTurn(progress, out float lap, out _);
+            return PaceForBends(turn, lap, progress, requestedSpeed);
+        }
+
+        float PaceForBends(CityTrafficTurn turn, float lap, float progress, float target)
+        {
+            if (turn.cornerSpeed > 0 && progress < lap + turn.end)
+                target = Mathf.Min(target, Mathf.Sqrt(turn.cornerSpeed * turn.cornerSpeed + 2 * braking * Mathf.Max(0, lap + turn.start - progress)));
             for (float d = 0; d <= 22; d += 1)
             {
-                Sample(Progress + d, out _, out _, out float c);
+                Sample(progress + d, out _, out _, out float c);
                 if (Mathf.Abs(c) > .001f) target = Mathf.Min(target, Mathf.Sqrt(1.8f / Mathf.Abs(c) + 2 * braking * d));
             }
+            return target;
+        }
+
+        void Drive(CityTrafficTurn turn, float lap, int turnIndex, float usable)
+        {
+            float target = HasStudyCruise ? studyCruiseSpeed : cruiseKph / 3.6f;
+            if (turn.streetSpeed > 0 && !StudyOvertaking) target = Mathf.Min(target, turn.streetSpeed);
+            target = PaceForBends(turn, lap, Progress, target);
             float brakingRoom = Mathf.Max(0, usable - .05f);
             float reaction = braking * followingTime;
             target = Mathf.Min(target, Mathf.Sqrt(reaction * reaction + 2 * braking * brakingRoom) - reaction);
+            float deceleration = braking;
+            if (studyBrakeSpeed < target)
+            {
+                target = studyBrakeSpeed;
+                studyBrakeRate = RampStudyBrake(studyBrakeRate, Time.fixedDeltaTime);
+                deceleration = studyBrakeRate;
+            }
             float previousSpeed = Speed;
-            Speed = Mathf.MoveTowards(Speed, target, (target < Speed ? braking : acceleration) * Time.fixedDeltaTime);
+            Speed = Mathf.MoveTowards(Speed, target, (target < Speed ? deceleration : acceleration) * Time.fixedDeltaTime);
             float step = Mathf.Min(Speed * Time.fixedDeltaTime, usable);
             if (districtFlow) Speed = Mathf.Min(Speed, step / Time.fixedDeltaTime);
             Progress += step; MoveTo(Progress);
             Sample(Progress + .7f, out _, out _, out float curve);
+            AnimateWheels(step, curve);
+            float lead = driverSeed == 0 ? 22 : Mathf.Clamp(Speed * indicatorLead, 5, 21);
+            int indicator = lap + turn.start - Progress < lead && Progress < lap + turn.end + 1 &&
+                UsesIndicator(indicatorUse, driverSeed, turnIndex, Mathf.RoundToInt(lap / Length)) ? turn.direction : 0;
+            Lamps(Speed < previousSpeed - .001f || Speed < .05f, indicator);
+        }
+
+        void AnimateWheels(float step, float curve)
+        {
             float requestedSteer = Mathf.Atan(wheelbase * curve) * Mathf.Rad2Deg;
             SteeringDegrees = Mathf.MoveTowards(SteeringDegrees, requestedSteer, 75 * Time.fixedDeltaTime);
             if (steeringAssembly)
@@ -308,10 +595,6 @@ namespace AIT.Riding
                 wheelRoll[i] = Mathf.Repeat(wheelRoll[i] + step * radiusRatio / wheelRadius * Mathf.Rad2Deg, 360);
                 wheels[i].localRotation = wheelRest[i] * Quaternion.Euler(0, angle, 0) * Quaternion.Euler(wheelRoll[i], 0, 0);
             }
-            float lead = driverSeed == 0 ? 22 : Mathf.Clamp(Speed * indicatorLead, 5, 21);
-            int indicator = lap + turn.start - Progress < lead && Progress < lap + turn.end + 1 &&
-                UsesIndicator(indicatorUse, driverSeed, turnIndex, Mathf.RoundToInt(lap / Length)) ? turn.direction : 0;
-            Lamps(Speed < previousSpeed - .001f || Speed < .05f, indicator);
         }
 
         public static bool UsesIndicator(float likelihood, int seed, int turn, int lap)

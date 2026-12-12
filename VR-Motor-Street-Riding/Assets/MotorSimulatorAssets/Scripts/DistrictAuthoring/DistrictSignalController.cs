@@ -6,6 +6,7 @@ namespace AIT.Riding.Authoring
 {
     public sealed class DistrictSignalController : MonoBehaviour
     {
+        const float MaximumClearanceExtension = 2;
         [Serializable]
         public sealed class Approach
         {
@@ -104,15 +105,13 @@ namespace AIT.Riding.Authoring
             {
                 var timing = phases[step / 3].timing;
                 float duration = (step % 3) switch { 0 => timing.Green, 1 => timing.Amber, _ => timing.Clearance };
-                float remaining = duration - elapsed;
+                // A queue can outlast the clearance interval. Keep protecting occupied
+                // movements when the cycle resumes, so downstream streets can drain.
+                if (step % 3 == 2 && HasOccupancy()) duration += MaximumClearanceExtension;
+                float remaining = Mathf.Max(0, duration - elapsed);
                 if (seconds < remaining)
                 {
                     elapsed += seconds;
-                    break;
-                }
-                if (step % 3 == 2 && HasOccupancy())
-                {
-                    elapsed = duration;
                     break;
                 }
                 seconds -= remaining;
@@ -134,27 +133,20 @@ namespace AIT.Riding.Authoring
         public float AmberRemaining(string approachId) => ReadSignal(approachId) == PreviewSignalColour.Amber
             ? Mathf.Max(0, phases[step / 3].timing.Amber - elapsed) : 0;
 
-        public bool PedestrianWindow(string approachId, float crossingSeconds)
+        // The walk signal is green while the crossed approach is red and another phase shows green.
+        // A pedestrian who has stepped out finishes the crossing; vehicles yield to them.
+        public bool PedestrianWindow(string approachId)
         {
-            if (phases.Count == 0 || step % 3 != 0 || crossingSeconds > phases[step / 3].timing.Green - elapsed ||
+            if (phases.Count == 0 || step % 3 != 0 ||
                 !TryGetApproach(approachId, out var approach) || approach.group == DistrictSignalGroup.Unassigned)
                 return false;
             return ReadSignal(approach.group) == PreviewSignalColour.Red;
         }
 
-        internal bool TryBeginCrossing(string approachId, float crossingSeconds)
+        internal void BeginCrossing(string approachId)
         {
-            if (!PedestrianWindow(approachId, crossingSeconds) || occupant) return false;
-            foreach (var reservation in reservations)
-            {
-                if (!reservation.vehicle) continue;
-                string entry = reservation.trafficTurn?.signalApproach ?? reservation.movement?.entry;
-                string exit = reservation.trafficTurn?.signalExit ?? reservation.movement?.exit;
-                if (entry == approachId || exit == approachId || string.IsNullOrEmpty(exit)) return false;
-            }
             activeCrosswalks.TryGetValue(approachId, out int count);
             activeCrosswalks[approachId] = count + 1;
-            return true;
         }
 
         internal void EndCrossing(string approachId)
@@ -173,6 +165,9 @@ namespace AIT.Riding.Authoring
 
         // The first traffic integration can reserve the whole junction until it has movement-level conflict data.
         public bool TryEnter(string approachId, UnityEngine.Object vehicle, bool allowAmber = false)
+            => CheckApproachEntry(approachId, vehicle, allowAmber, reserve: true);
+
+        bool CheckApproachEntry(string approachId, UnityEngine.Object vehicle, bool allowAmber, bool reserve)
         {
             if (!vehicle || movements.Length != 0 || activeCrosswalks.Count != 0) return false;
             if (occupant) return occupant == vehicle;
@@ -180,7 +175,7 @@ namespace AIT.Riding.Authoring
             if (reservations.Count != 0) return false;
             if (!TryGetApproach(approachId, out var approach) || string.IsNullOrEmpty(approach.stopId) ||
                 !PermitsEntry(approach.group, allowAmber)) return false;
-            occupant = vehicle;
+            if (reserve) occupant = vehicle;
             return true;
         }
 
@@ -191,6 +186,9 @@ namespace AIT.Riding.Authoring
         }
 
         public bool TryEnterMovement(string movementId, UnityEngine.Object vehicle, bool allowAmber = false)
+            => CheckMovementEntry(movementId, vehicle, allowAmber, reserve: true);
+
+        bool CheckMovementEntry(string movementId, UnityEngine.Object vehicle, bool allowAmber, bool reserve)
         {
             if (!vehicle || occupant || !TryGetMovement(movementId, out var movement)) return false;
             reservations.RemoveAll(reservation => !reservation.vehicle);
@@ -202,12 +200,16 @@ namespace AIT.Riding.Authoring
             foreach (var reservation in reservations)
                 if (reservation.movement == null || reservation.movement == movement ||
                     Array.IndexOf(movement.conflicts, reservation.movement.id) >= 0) return false;
-            reservations.Add(new Reservation(movement, vehicle));
+            if (reserve) reservations.Add(new Reservation(movement, vehicle));
             return true;
         }
 
-        internal bool TryEnterTraffic(CityTrafficTurn turn, CityTrafficVehicle vehicle, bool allowAmber)
+        internal bool TrafficEntryAllowed(CityTrafficTurn turn, CityTrafficVehicle vehicle, bool allowAmber, bool reserve)
         {
+            if (string.IsNullOrEmpty(turn.signalStream))
+                return string.IsNullOrEmpty(turn.signalMovement)
+                    ? CheckApproachEntry(turn.signalApproach, vehicle, allowAmber, reserve)
+                    : CheckMovementEntry(turn.signalMovement, vehicle, allowAmber, reserve);
             if (!vehicle || occupant || !TryGetApproach(turn.signalApproach, out var approach) ||
                 string.IsNullOrEmpty(approach.stopId) || !PermitsEntry(approach.group, allowAmber)) return false;
             Movement movement = null;
@@ -220,15 +222,18 @@ namespace AIT.Riding.Authoring
                 if (reservation.trafficTurn == null) return false;
                 if (reservation.trafficTurn.signalStream == turn.signalStream)
                 {
-                    if (!turn.permitsFollowingInJunction || reservation.vehicle is not CityTrafficVehicle leader ||
-                        !leader.AdvancingThrough(turn)) return false;
+                    if (reservation.vehicle is not CityTrafficVehicle leader ||
+                        !leader.CanFollowThroughSignal(turn)) return false;
                     continue;
                 }
-                if (Array.IndexOf(turn.signalConflicts, reservation.trafficTurn.signalStream) >= 0 ||
-                    movement != null && Array.IndexOf(movement.conflicts, reservation.movement.id) >= 0) return false;
+                bool conflicts = Array.IndexOf(turn.signalConflicts, reservation.trafficTurn.signalStream) >= 0 ||
+                    movement != null && reservation.movement != null &&
+                    Array.IndexOf(movement.conflicts, reservation.movement.id) >= 0;
+                if (conflicts && (reservation.vehicle is not CityTrafficVehicle clearing ||
+                    !clearing.CanClearSignalConflict(vehicle, turn))) return false;
             }
             if (CrossingBlocks(turn.signalApproach, turn.signalExit ?? movement?.exit)) return false;
-            reservations.Add(new Reservation(movement, vehicle, turn));
+            if (reserve) reservations.Add(new Reservation(movement, vehicle, turn));
             return true;
         }
 

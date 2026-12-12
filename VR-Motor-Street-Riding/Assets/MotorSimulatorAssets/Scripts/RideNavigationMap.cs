@@ -6,7 +6,8 @@ namespace AIT.Riding
     [RequireComponent(typeof(CanvasRenderer))]
     public sealed class RideNavigationMap : MaskableGraphic
     {
-        Vector3[] route;
+        NavigationLine route;
+        float routeStart;
         Rect district, view;
         RawImage background;
         bool live;
@@ -24,7 +25,7 @@ namespace AIT.Riding
             background.rectTransform.anchorMin = background.rectTransform.anchorMax = new Vector2(.5f, .5f);
             var graphic = Child("Route", rect).gameObject.AddComponent<RideNavigationMap>();
             graphic.district = map.worldBounds;
-            graphic.route = route;
+            graphic.route = route is { Length: > 1 } ? new NavigationLine(route) : null;
             graphic.background = background;
             graphic.raycastTarget = false;
             return graphic;
@@ -41,10 +42,11 @@ namespace AIT.Riding
             return child;
         }
 
-        internal void SetRoute(Vector3[] path)
+        internal void SetRoute(NavigationLine line, float start)
         {
-            if (route == path) return;
-            route = path;
+            if (route == line && Mathf.Approximately(routeStart, start)) return;
+            route = line;
+            routeStart = start;
             SetVerticesDirty();
         }
 
@@ -74,9 +76,15 @@ namespace AIT.Riding
                 var offset = mapRotation * new Vector2(p.x - view.center.x, p.z - view.center.y);
                 return rect.center + new Vector2(offset.x / view.width * rect.width, offset.y / view.height * rect.height);
             }
-            for (int i = 1; route != null && i < route.Length; i++)
+            var points = route?.Points;
+            for (int i = 1; points != null && i < points.Length; i++)
             {
-                Vector2 a = Point(route[i - 1]), b = Point(route[i]);
+                float segmentEnd = route.StationAt(i);
+                if (segmentEnd <= routeStart) continue;
+                float segmentStart = route.StationAt(i - 1);
+                Vector3 start = segmentStart >= routeStart ? points[i - 1] :
+                    Vector3.Lerp(points[i - 1], points[i], Mathf.InverseLerp(segmentStart, segmentEnd, routeStart));
+                Vector2 a = Point(start), b = Point(points[i]);
                 Vector2 edge = b - a;
                 if (edge.sqrMagnitude < .0001f) continue;
                 Vector2 normal = new Vector2(-edge.y, edge.x).normalized * (live ? 4 : 3);
@@ -94,10 +102,10 @@ namespace AIT.Riding
                 Triangle(mesh, centre + direction * 22, centre - direction * 11 + side * 13,
                     centre - direction * 11 - side * 13, new Color32(26, 99, 207, 255));
             }
-            else if (route != null)
+            else if (points != null)
             {
-                Diamond(mesh, Point(route[0]), 8, new Color32(122, 224, 165, 255));
-                Diamond(mesh, Point(route[^1]), 8, new Color32(255, 177, 117, 255));
+                Diamond(mesh, Point(points[0]), 8, new Color32(122, 224, 165, 255));
+                Diamond(mesh, Point(points[^1]), 8, new Color32(255, 177, 117, 255));
             }
         }
 
@@ -198,7 +206,7 @@ namespace AIT.Riding
             }
             var centre = position + (trial.HeadingUp ? Quaternion.Euler(0, yaw, 0) * Vector3.forward : Vector3.forward) * 9;
             var map = maps[selected];
-            map.SetRoute(guidance ? trial.Selected.Path : null);
+            map.SetRoute(guidance ? trial.GuidanceLine : null, guidance ? trial.GuidanceProgress(position) : 0);
             map.Show(new Rect(centre.x - 38, centre.z - 58, 76, 116), 320f / (600 * MapFraction), true, position, yaw, trial.HeadingUp);
         }
 

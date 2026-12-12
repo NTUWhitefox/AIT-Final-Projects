@@ -24,6 +24,7 @@ namespace AIT.Riding
 
     public sealed class RideInput : RideInputProvider
     {
+        internal const float KeyboardLightBrake = PlanarScooterModel.StudyLightBrake;
         public RideTestSettings settings;
         public RideInputProvider externalProvider;
         public string DeviceDescription { get; private set; } = "Not sampled";
@@ -88,11 +89,10 @@ namespace AIT.Riding
                     {
                         f.steering = (k.dKey.isPressed ? 1 : 0) - (k.aKey.isPressed ? 1 : 0);
                         f.throttle = k.wKey.isPressed ? 1 : 0;
-                        bool back = k.sKey.isPressed, forward = k.wKey.isPressed;
-                        f.brake = back && (forward || SignedSpeed > 0) ? 1 : 0;
-                        f.reverse = k.rKey.isPressed || (back && !forward && SignedSpeed <= 0) ? 1 : 0;
+                        bool back = k.sKey.isPressed, forward = k.wKey.isPressed, hardBrake = k.spaceKey.isPressed;
+                        f.brake = hardBrake ? 1 : back && (forward || SignedSpeed > 0) ? KeyboardLightBrake : 0;
+                        f.reverse = !hardBrake && (k.rKey.isPressed || (back && !forward && SignedSpeed <= 0)) ? 1 : 0;
                         pause = k.pKey.isPressed;
-                        f.stopHeld = k.spaceKey.isPressed;
                         recenter = k.cKey.isPressed;
                         stage = k.tabKey.isPressed;
                         comfort = k.bKey.isPressed;

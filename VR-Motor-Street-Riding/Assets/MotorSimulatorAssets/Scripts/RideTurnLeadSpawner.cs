@@ -1,0 +1,342 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace AIT.Riding
+{
+    // Feeds a remote NPC into the rider's surroundings so a same-direction lead
+    // exists when the road allows a braking encounter. The actor is always moved
+    // to a point hidden from the rider's position (buildings, not head direction)
+    // and then drives in on its own baked route: beyond the upcoming turn, or out
+    // of a side street ahead of the rider.
+    internal sealed class RideTurnLeadSpawner
+    {
+        internal const float StraightRoadMetres = 40;
+        const float MaximumStudyRoadMetres = 65;
+        const float FeedStraightMetres = 40;
+        static readonly float[] ExitStations = { 2f, 3.5f, 6.5f, 9.5f, 12.5f, 15.5f };
+        static readonly float[] FeedGaps = { 9, 11, 13 };
+        static readonly float[] UpstreamSteps = { 8, 11, 14, 18, 22, 27, 33, 40 };
+        readonly struct Site
+        {
+            internal readonly CityTrafficVehicle Vehicle;
+            internal readonly Vector3 Position, Heading;
+            internal readonly float Progress, End, Offset;
+
+            internal Site(CityTrafficVehicle vehicle, Vector3 position, Vector3 heading, float progress, float length, float offset)
+                => (Vehicle, Position, Heading, Progress, End, Offset) = (vehicle, position, heading, progress, progress + length, offset);
+        }
+        readonly RideTestSession ride;
+        readonly DistrictTrafficFlow traffic;
+        readonly System.Random random;
+        readonly RideMirror[] mirrors;
+        readonly RidePilotCurbMerge curb;
+        readonly HashSet<CityTrafficVehicle> staged = new();
+        readonly Dictionary<RideNavigationDecision, Site[]> sites = new();
+        readonly Dictionary<RideNavigationDecision, double> feedTried = new();
+        RideNavigationPlan plan;
+        NavigationLine approachLine;
+        RideNavigationDecision upcoming;
+        CityTrafficVehicle actor;
+        double stagedAt, cruiseAt, nextCheck, currentTime;
+        bool allowBrake, placedThisTurn, rollingIn;
+        int turnsConsidered, hiddenSites, blockedSites, unmatchedSites, firstSite, feeds;
+        float corridorEnd, approachStart, cruise, preferredGap;
+        string approachName;
+
+        internal RideTurnLeadSpawner(RideTestSession ride, DistrictTrafficFlow traffic, System.Random random, RidePilotCurbMerge curb = null)
+        {
+            this.ride = ride;
+            this.traffic = traffic;
+            this.random = random;
+            this.curb = curb;
+            mirrors = ride.GetComponentsInChildren<RideMirror>(true);
+        }
+
+        internal string Status => actor ? allowBrake ? "觀察前方安排的車" : "前方有一般前車" : "等待可安排前車的路段";
+        internal int PlacedCount => staged.Count;
+        internal bool HasCandidate => actor && CanBrake(actor);
+        internal string Summary => $"turns_considered={turnsConsidered};staged={PlacedCount};side_street_feeds={feeds};visible_or_near_sites={hiddenSites};occupied_sites={blockedSites};unavailable_sites={unmatchedSites}";
+
+        internal void Step(double elapsed, bool mayPlace, bool needEvents)
+        {
+            currentTime = elapsed;
+            var navigation = ride.Navigation;
+            if (actor)
+            {
+                if (plan != navigation.Selected) ReleasePace("replanned");
+                else if (corridorEnd - actor.Progress < EventRunout(actor)) ReleasePace("clear_road_used");
+                else if (elapsed - stagedAt >= (allowBrake ? 20 : 5)) ReleasePace("encounter_expired");
+                else if (rollingIn && (NearExit(navigation.Selected) || elapsed >= cruiseAt))
+                {
+                    actor.SetStudyCruise(cruise);
+                    rollingIn = false;
+                }
+                else if (allowBrake && !rollingIn)
+                    actor.SetStudyCruise(Mathf.Max(4.5f, ride.Model.speed - 1.35f));
+            }
+            if (!mayPlace || actor || elapsed < nextCheck) return;
+            nextCheck = elapsed + .13;
+            if (!navigation.TryGetUpcomingTurn(ride.Model.position, out var turn, out float metres) || metres > 27)
+            {
+                TryFeedFromSideStreet(navigation, elapsed, needEvents);
+                return;
+            }
+            if (turn != upcoming)
+            {
+                if (plan != navigation.Selected) sites.Clear();
+                plan = navigation.Selected;
+                upcoming = turn;
+                turnsConsidered++;
+                allowBrake = needEvents || random.NextDouble() < .65;
+                placedThisTurn = false;
+                cruise = Mathf.Max(4.5f, ride.Model.speed - 1.35f);
+                preferredGap = (curb == null ? 12 : 8.5f) + (float)random.NextDouble() * 2;
+                if (!sites.TryGetValue(turn, out var prepared))
+                {
+                    float minimum = curb == null ? StraightRoadMetres : MixedStraightMinimum;
+                    prepared = FindSites(plan, turn, traffic.StudyLeadsAt, minimum).ToArray();
+                    sites.Add(turn, prepared);
+                    if (prepared.Length == 0) unmatchedSites++;
+                }
+                firstSite = prepared.Length == 0 ? 0 : random.Next(prepared.Length);
+            }
+            if (placedThisTurn || ride.Model.speed < 1.6f)
+            {
+                TryFeedFromSideStreet(navigation, elapsed, needEvents);
+                return;
+            }
+
+            var choices = sites[turn];
+            float turnTime = Mathf.Max(0, metres + turn.outgoingStart - turn.distance) / Mathf.Max(3.8f, ride.Model.speed * .9f);
+            float rollIn = Mathf.Clamp(turnTime - (curb == null ? 1.4f : .85f), 0, 4.5f);
+            float initialSpeed = rollIn <= .2f ? cruise : curb == null ? 1.6f : 2.45f;
+            float leadTravel = initialSpeed * rollIn + cruise * (turnTime - rollIn);
+            Site chosen = default;
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < choices.Length; i++)
+            {
+                var site = choices[(firstSite + i) % choices.Length];
+                var candidate = site.Vehicle;
+                float expectedGap = site.Offset + leadTravel;
+                float score = Mathf.Abs(expectedGap - preferredGap);
+                float runoutSeconds = curb == null ? RidePilotLeadBrake.ObservationTime + 1.5f : 2.25f;
+                if (expectedGap > (curb == null ? 17 : 13.5f) || score >= best ||
+                    site.End - site.Progress < leadTravel + cruise * runoutSeconds) continue;
+                if (curb?.Reserves(plan, turn.outgoingStart + site.Offset - 2,
+                    turn.outgoingStart + site.Offset + leadTravel + cruise * runoutSeconds) == true) continue;
+                if (!candidate.CanStage || staged.Contains(candidate) ||
+                    (candidate.transform.position - ride.Model.position).sqrMagnitude < 32 * 32) continue;
+                if ((site.Position - ride.Model.position).sqrMagnitude < 18 || !Hidden(candidate, site.Position, site.Heading) ||
+                    !Hidden(candidate, candidate.transform.position, candidate.transform.forward))
+                {
+                    hiddenSites++;
+                    continue;
+                }
+                if (!traffic.StudySpawnClear(candidate, site.Progress, initialSpeed)) { blockedSites++; continue; }
+
+                chosen = site;
+                best = score;
+            }
+            if (!chosen.Vehicle)
+            {
+                TryFeedFromSideStreet(navigation, elapsed, needEvents);
+                return;
+            }
+            actor = chosen.Vehicle;
+            actor.StageForStudy(chosen.Progress, initialSpeed);
+            Physics.SyncTransforms();
+            corridorEnd = chosen.End;
+            approachLine = plan.Line;
+            approachStart = turn.outgoingStart;
+            approachName = turn.junction;
+            staged.Add(actor);
+            stagedAt = elapsed;
+            rollingIn = rollIn > .2f || curb != null;
+            cruiseAt = elapsed + rollIn;
+            placedThisTurn = true;
+            Emit(turn.junction, "beyond_turn", actor, chosen.Position, elapsed,
+                FormattableString.Invariant($"exit={turn.exits[turn.expectedExit].road};straight_m={chosen.End - chosen.Progress + chosen.Offset:F1};clear_ahead_m={chosen.End - chosen.Progress:F1};pace_mps={cruise:F2};roll_in_s={rollIn:F2};predicted_exit_m={chosen.Offset + leadTravel:F1}"));
+        }
+
+        // A lead that is not yet on the rider's road: an NPC whose own route enters the
+        // road at a junction ahead, placed back in the side street where the rider cannot
+        // see it, timed to come out a short gap ahead of the rider.
+        void TryFeedFromSideStreet(RideNavigationTrial navigation, double elapsed, bool needEvents)
+        {
+            var rider = ride.Model;
+            var route = navigation.EventPlan;
+            if (!needEvents || route == null || rider.speed < 4.5f || Mathf.Abs(rider.yawRate) > .25f || ride.CurrentInput.brake > .18f) return;
+            var line = route.Line;
+            float from = navigation.RouteProgress(rider.position);
+            if (from < 1 || (line.At(from) - rider.position).sqrMagnitude > 2.4f * 2.4f) return;
+            float pace = Mathf.Max(4.5f, rider.speed - 1.35f);
+            foreach (var decision in route.Decisions)
+            {
+                float ahead = decision.outgoingStart - from;
+                if (decision.turn != 0 || ahead < 10 || ahead > 75) continue;
+                if (feedTried.TryGetValue(decision, out double tried) && elapsed - tried < 2.5) continue;
+                feedTried[decision] = elapsed;
+                float station = decision.outgoingStart + 2.5f;
+                if (station + FeedStraightMetres > line.Length || curb?.Reserves(route, station - 4, station + FeedStraightMetres) == true) continue;
+                var point = line.At(station);
+                var forward = (line.At(station + 1) - point).normalized;
+                float riderArrival = (station - from) / rider.speed;
+                foreach (var car in traffic.StudyLeadsAt(point))
+                {
+                    if (!car || staged.Contains(car) || !car.CanStage ||
+                        (car.transform.position - rider.position).sqrMagnitude < 30 * 30 ||
+                        !car.FindStudyProgress(point, forward, out float progress) ||
+                        !Hidden(car, car.transform.position, car.transform.forward)) continue;
+                    float clear = car.StudyRoadLength(progress, line, station, Mathf.Min(MaximumStudyRoadMetres, line.Length - station));
+                    if (clear < FeedStraightMetres) continue;
+                    float gap = FeedGaps[random.Next(FeedGaps.Length)];
+                    // The car should pass the junction exit `gap` metres before the rider gets there.
+                    float wanted = pace * .85f * (riderArrival - gap / pace);
+                    if (wanted < UpstreamSteps[0] - 1) continue;
+                    float bestError = float.PositiveInfinity;
+                    float chosenUpstream = -1;
+                    Vector3 chosenPoint = default;
+                    foreach (float upstream in UpstreamSteps)
+                    {
+                        float error = Mathf.Abs(upstream - wanted);
+                        if (error >= bestError || error > 9) continue;
+                        float start = progress - upstream;
+                        car.Sample(start, out var axle, out float yaw, out _);
+                        var heading = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                        var pose = axle - heading * car.rearAxleZ;
+                        // Still in the side street: off the rider's road, hidden from the rider, and a clean start.
+                        float near = line.Nearest(pose, Mathf.Max(0, from - 10), station + 5);
+                        if ((line.At(near) - pose).sqrMagnitude < 5.5f * 5.5f) continue;
+                        if (!Hidden(car, pose, heading) || !car.StudyCanApproach(start, upstream + 4) ||
+                            !traffic.StudySpawnClear(car, start, pace)) continue;
+                        bestError = error;
+                        chosenUpstream = upstream;
+                        chosenPoint = pose;
+                    }
+                    if (chosenUpstream < 0) continue;
+                    actor = car;
+                    plan = route;
+                    approachLine = line;
+                    approachStart = station - 3;
+                    approachName = decision.junction;
+                    corridorEnd = progress + clear;
+                    allowBrake = true;
+                    rollingIn = false;
+                    cruise = pace;
+                    stagedAt = elapsed;
+                    staged.Add(car);
+                    feeds++;
+                    car.StageForStudy(progress - chosenUpstream, pace);
+                    Physics.SyncTransforms();
+                    Emit(decision.junction, "side_street_feed", car, chosenPoint, elapsed,
+                        FormattableString.Invariant($"clear_ahead_m={clear:F1};pace_mps={pace:F2};gap_m={gap:F1};upstream_m={chosenUpstream:F1};rider_arrival_s={riderArrival:F2}"));
+                    return;
+                }
+            }
+        }
+
+        void Emit(string junction, string source, CityTrafficVehicle car, Vector3 point, double elapsed, string extra)
+        {
+            var rider = ride.Model;
+            var offset = point - rider.position;
+            float bearing = Vector3.SignedAngle(rider.Forward, offset, Vector3.up);
+            float headYaw = ride.headCamera
+                ? Vector3.SignedAngle(rider.Forward, Vector3.ProjectOnPlane(ride.headCamera.transform.forward, Vector3.up), Vector3.up) : 0;
+            ride.Emit("hazard_lead_staged", FormattableString.Invariant(
+                $"junction={junction};source={source};actor={car.name};brake_candidate={allowBrake};active_s={elapsed:F3};{extra};distance_m={offset.magnitude:F1};bearing_deg={bearing:F0};head_yaw_deg={headYaw:F0};hidden_check=geometry;x_m={point.x:F2};z_m={point.z:F2}"));
+        }
+
+        internal static bool HasStudySite(RideNavigationPlan plan, RideNavigationDecision turn, CityTrafficVehicle[] vehicles,
+            float minimum = StraightRoadMetres)
+        {
+            using var matches = FindSites(plan, turn, _ => vehicles, minimum).GetEnumerator();
+            return matches.MoveNext();
+        }
+
+        internal const float MixedStraightMinimum = 30;
+
+        internal static bool HasMixedStudySite(RideNavigationPlan plan, DistrictTrafficFlow traffic)
+        {
+            foreach (var turn in plan.Decisions)
+                if (turn.turn != 0 && FindSites(plan, turn, traffic.StudyLeadsAt, MixedStraightMinimum).Any()) return true;
+            return false;
+        }
+
+        static IEnumerable<Site> FindSites(RideNavigationPlan plan, RideNavigationDecision turn,
+            Func<Vector3, IEnumerable<CityTrafficVehicle>> findVehicles,
+            float minimum = StraightRoadMetres)
+        {
+            var line = plan.Line;
+            float start = turn.outgoingStart;
+            float maximum = Mathf.Min(line.Length - start, MaximumStudyRoadMetres);
+            if (maximum < minimum) yield break;
+            Vector3 forward = (line.At(start + 2) - line.At(start)).normalized;
+            for (float distance = 2; distance <= maximum; distance += 2)
+            {
+                Vector3 heading = (line.At(start + distance) - line.At(start + distance - 2)).normalized;
+                if (Vector3.Dot(forward, heading) < .97f) maximum = distance - 2;
+            }
+            if (maximum < minimum) yield break;
+            foreach (float offset in ExitStations)
+            {
+                float station = start + offset;
+                Vector3 point = line.At(station);
+                Vector3 heading = (line.At(station + 1) - point).normalized;
+                foreach (var candidate in findVehicles(point))
+                {
+                    if (!candidate || !candidate.FindStudyProgress(point, heading, out float progress)) continue;
+                    float length = candidate.StudyRoadLength(progress - offset, line, start, maximum);
+                    if (length >= minimum) yield return new Site(candidate, point, heading, progress, length - offset, offset);
+                }
+            }
+        }
+
+        internal bool CanBrake(CityTrafficVehicle vehicle) => actor == vehicle && allowBrake &&
+            plan == ride.Navigation.Selected && currentTime - stagedAt >= 1.2 &&
+            corridorEnd - vehicle.Progress >= EventRunout(vehicle);
+
+        internal bool WasStaged(CityTrafficVehicle vehicle) => staged.Contains(vehicle);
+
+        internal bool RiderSharesApproach(Vector3 rider, Vector3 rear)
+        {
+            float start = Mathf.Max(0, approachStart);
+            float end = Mathf.Min(approachLine.Length, start + MaximumStudyRoadMetres);
+            float station = approachLine.Nearest(rider, start, end);
+            float ahead = approachLine.Nearest(rear, station, end);
+            return station >= start + .25f && ahead > station &&
+                (approachLine.At(station) - rider).sqrMagnitude < 2.1f * 2.1f &&
+                (approachLine.At(ahead) - rear).sqrMagnitude < 2.1f * 2.1f;
+        }
+
+        bool NearExit(RideNavigationPlan current)
+        {
+            float start = Mathf.Max(0, upcoming.outgoingStart - 18);
+            float end = Mathf.Min(current.Length, upcoming.outgoingStart + 3);
+            return current.Line.Nearest(ride.Model.position, start, end) >= upcoming.outgoingStart - 6;
+        }
+
+        float EventRunout(CityTrafficVehicle vehicle) => curb == null
+            ? Mathf.Max(12, vehicle.Speed * RidePilotLeadBrake.ObservationTime + 1)
+            : Mathf.Max(8, vehicle.Speed * 1.45f + 2);
+
+        internal void ReleasePace(string reason)
+        {
+            if (actor)
+            {
+                actor.ClearStudyCruise();
+                ride.Emit("hazard_staged_lead_release", FormattableString.Invariant(
+                    $"junction={approachName};actor={actor.name};reason={reason};clear_ahead_m={corridorEnd - actor.Progress:F1};lead_mps={actor.Speed:F2}"));
+            }
+            actor = null;
+        }
+
+        bool Hidden(CityTrafficVehicle vehicle, Vector3 point, Vector3 heading)
+        {
+            var box = vehicle.GetComponent<BoxCollider>();
+            float halfWidth = box ? box.size.x * .5f : .5f, halfLength = box ? box.size.z * .5f : 1.2f;
+            return RideStudyVisibility.Hidden(ride, traffic.walking ? traffic.walking.map : null, mirrors, point, heading, halfWidth, halfLength);
+        }
+    }
+}

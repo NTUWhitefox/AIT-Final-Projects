@@ -9,6 +9,8 @@ namespace AIT.Riding
     [DefaultExecutionOrder(-50)]
     public sealed class RideTestSession : MonoBehaviour
     {
+        internal const float VehicleCollisionRadius = .3f;
+        internal const float ContactLookAhead = .03f;
         public RideTestSettings settingsTemplate;
         public RideInput input;
         public RideTestCourse course;
@@ -23,7 +25,8 @@ namespace AIT.Riding
         public RideSetupUI SetupUI { get; private set; }
         public RideNavigationTrial Navigation { get; private set; }
         public RideHazardEvents Hazards { get; private set; }
-        public bool CanUseDistrictMap => !Navigation || !Navigation.Engaged;
+        internal RideExperimentPilot Pilot { get; private set; }
+        public bool CanUseDistrictMap => !Pilot.Engaged && (!Navigation || !Navigation.Engaged);
         public bool Inspecting => GetComponent<RidePresentation>().Inspecting;
         public float StageSpeedCapKph => Settings.maximumSpeedKph;
         public PlanarScooterModel Model { get; } = new PlanarScooterModel();
@@ -37,17 +40,21 @@ namespace AIT.Riding
         public float BodyLean { get; private set; }
         public float CameraLean { get; private set; }
         public bool HeadTracked { get; private set; }
+        internal int ObstacleContacts { get; private set; }
+        internal float LastContactAt { get; private set; } = float.NegativeInfinity;
         public string StageName => course.stages[StageIndex].name;
         public event Action<string, string> SessionEvent;
         public Vector3 CalibrationOffset => trackingOrigin.localPosition;
         public Quaternion CalibrationRotation => trackingOrigin.localRotation;
         Vector3 previousPosition;
         float previousYaw, inputSampleTime, oldFixedStep;
-        bool throttleReleased, focus = true, waitingForWorld, touchingRoadBarrier;
+        bool throttleReleased, focus = true, waitingForWorld;
+        readonly RideContacts contacts = new();
         RideInputSource previousSource;
 
         void Awake()
         {
+            Pilot = new RideExperimentPilot(this);
             Settings = Instantiate(settingsTemplate); // runtime controls never dirty the shared asset
             input.settings = Settings;
             Display = gameObject.AddComponent<RideDisplay>();
@@ -127,42 +134,52 @@ namespace AIT.Riding
                 Pause("前方街區尚未準備好；請等待後再選開始。");
                 Emit("streaming_wait","Movement held at the last ready position");return;
             }
-            const float vehicleRadius = .3f;
-            if (roadNetwork && !roadNetwork.IsDrivable(Model.position, vehicleRadius))
+            float travelled = ResolveContacts(before, previousSpeed, Time.fixedDeltaTime);
+            Pilot.Step(Time.fixedDeltaTime, travelled);
+        }
+
+        float ResolveContacts(Vector3 before, float previousSpeed, float dt)
+        {
+            Vector3 proposed = Model.position;
+            Vector3 movement = proposed - before;
+            bool atWall = roadNetwork && !roadNetwork.IsDrivable(proposed, VehicleCollisionRadius);
+            var alongRoad = atWall ? roadNetwork.StopAtBarrier(before, proposed, VehicleCollisionRadius) : proposed;
+            Model.position = contacts.StopAtObstacle(before, alongRoad, out var obstacle);
+            float travelled = Vector3.Distance(before, Model.position);
+            if (obstacle) RegisterContact(obstacle);
+            if (atWall && !obstacle) contacts.TouchWall(roadNetwork, Model.position, movement);
+            if (atWall || obstacle)
             {
-                if (!roadNetwork.HasRoadBarriers)
-                {
-                    Model.position = before; Model.yaw = previousYaw;
-                    Pause("已碰到路緣；可重新開始後低速倒退移車。");
-                    Emit("contact", "City road boundary; planar curb contact, not crash dynamics");
-                    return;
-                }
-                Vector3 proposed = Model.position;
-                Model.position = roadNetwork.StopAtBarrier(before, proposed, vehicleRadius);
-                float attempted = Vector3.Distance(before, proposed);
-                if (attempted > .00001f)
-                {
-                    float travelled = Mathf.Clamp01(Vector3.Distance(before, Model.position) / attempted);
-                    // Slow on impact and block nearly head-on motion. Sustained
-                    // contact may still travel along the boundary.
-                    if (!touchingRoadBarrier || travelled < .12f) Model.speed *= travelled;
-                }
-                Model.acceleration = (Model.speed - previousSpeed) / Time.fixedDeltaTime;
+                if (movement.sqrMagnitude > .00000001f) Model.speed *= Mathf.Clamp01(travelled / movement.magnitude);
+                Model.acceleration = (Model.speed - previousSpeed) / dt;
                 Model.lateralAcceleration = Model.speed * Model.yawRate;
-                if (!touchingRoadBarrier) Emit("contact", "City road barrier");
-                touchingRoadBarrier = true;
             }
-            else touchingRoadBarrier = false;
-            Vector3 delta = Model.position - before;
-            if (delta.sqrMagnitude > 0 && Physics.SphereCast(before + Vector3.up * 0.65f, vehicleRadius,
-                delta.normalized, out var hit, delta.magnitude + 0.03f, Physics.DefaultRaycastLayers,
-                QueryTriggerInteraction.Ignore))
+            if (roadNetwork)
             {
-                Model.position = before;
-                if (Hazards) Hazards.NotifyContact(hit.collider.GetComponentInParent<RideHazardActor>());
-                Pause("Contact with test-area obstacle");
-                Emit("contact", "Sphere proxy; not a crash dynamics measurement");
+                Model.position = contacts.MoveAwayFromWall(roadNetwork, Model.position, dt);
+                if (!atWall) contacts.ReleaseWall(roadNetwork, Model.position, dt);
             }
+            contacts.ReleaseSeparated(Model.position, dt);
+            return travelled;
+        }
+
+        internal void RegisterContact(Collider obstacle)
+        {
+            if (!obstacle) return;
+            var hazard = obstacle.GetComponentInParent<RideHazardActor>();
+            var vehicle = obstacle.GetComponentInParent<CityTrafficVehicle>();
+            var parked = obstacle.GetComponentInParent<RideParkedVehicle>();
+            bool isVehicle = vehicle || parked || hazard && hazard.body is BoxCollider;
+            bool isPedestrian = hazard && hazard.body is CapsuleCollider || obstacle.GetComponentInParent<DistrictPedestrianFlow>() ||
+                obstacle.GetComponentInParent<CityPedestrian>();
+            if ((!isVehicle && !isPedestrian) || !contacts.Begin(obstacle)) return;
+            ObstacleContacts++;
+            LastContactAt = Time.unscaledTime;
+            string actor = vehicle ? vehicle.name : parked ? parked.name : hazard ? hazard.name : obstacle.name;
+            Emit("contact", FormattableString.Invariant($"count={ObstacleContacts};kind={(isVehicle ? "vehicle" : "pedestrian")};actor={actor};speed_mps={Mathf.Abs(Model.speed):F2};active_s={Pilot.ActiveSeconds:F3}"));
+            if (Hazards) Hazards.NotifyContact(hazard);
+            Pilot.CornerContact(hazard);
+            Pilot.Contact(vehicle);
         }
 
         internal static float FixedRenderFraction =>
@@ -193,6 +210,7 @@ namespace AIT.Riding
         bool TryStart(bool launchNavigation)
         {
             if (Running) return true;
+            if (!Pilot.AllowsStart(launchNavigation)) return RejectStart("請從目前的實驗試跑頁開始，或返回騎行選單。");
             if (districtMap && districtMap.IsOpen) return false;
             if (launchNavigation ? !Navigation || !Navigation.CanLaunch : Navigation && !Navigation.CanStart)
                 return RejectStart("請在導航測試頁選擇起點、終點，再按開始");
@@ -202,7 +220,7 @@ namespace AIT.Riding
             {waitingForWorld=true;worldStreamer.RetryFailed();return RejectStart(worldStreamer.PreparationStatus);}
             if (Display.Mode == RideDisplayMode.Desktop && !focus) return RejectStart("Click the Game view to give desktop input focus");
             if (!CurrentInput.connected) return RejectStart("Selected input is not connected: " + Settings.inputSource);
-            if (CurrentInput.stopHeld) return RejectStart("Release the STOP button (left Grip / L1 / Space)");
+            if (CurrentInput.stopHeld) return RejectStart("Release the STOP button (left Grip / L1)");
             if (Time.realtimeSinceStartup - inputSampleTime > Settings.inputTimeoutSeconds || inputSampleTime > Time.realtimeSinceStartup + 0.05f)
                 return RejectStart("Waiting for a fresh input sample");
             if (!throttleReleased || CurrentInput.throttle > 0.05f || CurrentInput.reverse > .05f)
@@ -210,17 +228,20 @@ namespace AIT.Riding
             if (Display.Mode == RideDisplayMode.VR && !HeadTracked)
                 return RejectStart("Waiting for headset tracking");
             if (!Calibrated && !Calibrate()) return RejectStart(Status);
-            if (launchNavigation && Physics.CheckSphere(Navigation.Selected.Path[0] + Vector3.up * .65f,
-                .4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            if (launchNavigation && !NavigationOriginClear(Navigation.Selected.Path[0]))
                 return RejectStart("起點目前有障礙物，請稍後再試");
             if (launchNavigation) Navigation.BeginSelected();
             if (districtMap) districtMap.Dismiss();
             SetupUI.Close();
             Running = true; Status = "Riding";
+            Pilot.Started();
             if (Navigation) Navigation.RideStarted();
             Emit("start", StageName);
             return true;
         }
+
+        internal bool NavigationOriginClear(Vector3 origin)
+            => !Physics.CheckSphere(origin + Vector3.up * .65f, .4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
 
         bool RejectStart(string reason)
         {
@@ -238,6 +259,7 @@ namespace AIT.Riding
             Status = reason;
             if (wasRunning)
             {
+                Pilot.Interrupted();
                 Emit("pause", reason);
                 if (SetupUI) SetupUI.Open();
             }
@@ -259,6 +281,8 @@ namespace AIT.Riding
         public void ResetToStage(int index)
         {
             if (Running || course.stages == null || course.stages.Length == 0) return;
+            Pilot.Close("stage_reset");
+            ObstacleContacts = 0;
             if (Navigation) Navigation.Cancel();
             StageIndex = Mathf.Clamp(index, 0, course.stages.Length - 1);
             var stage = course.stages[StageIndex];
@@ -279,7 +303,8 @@ namespace AIT.Riding
         void ResetVehicleAt(Vector3 point, float yaw)
         {
             Model.Reset(point, yaw);
-            touchingRoadBarrier = false;
+            contacts.Reset();
+            LastContactAt = float.NegativeInfinity;
             previousPosition = Model.position; previousYaw = Model.yaw;
             BodyLean = CameraLean = 0;
             vehicleRoot.SetPositionAndRotation(Model.position, Quaternion.Euler(0, Model.yaw, 0));
@@ -325,6 +350,7 @@ namespace AIT.Riding
             if (recenter) Calibrated = false;
             Status = recenter ? "Settings loaded; view will center on start" : "Settings applied";
             Emit("settings", "Applied settings from in-game menu");
+            if (Pilot?.Active == true) Pilot.LogRiderDynamics();
         }
 
         public void CycleComfort()

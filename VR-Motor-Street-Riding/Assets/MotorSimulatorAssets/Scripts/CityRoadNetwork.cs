@@ -98,6 +98,7 @@ namespace AIT.Riding
         public Vector3 StopAtBarrier(Vector3 start, Vector3 proposed, float radius)
         {
             var contact = LastDrivablePoint(start, proposed, radius);
+            if (!HasRoadBarriers) return contact;
             Vector3 tangent = Vector3.zero;
             float nearest = float.PositiveInfinity;
             for (int i = 0; i < roadBarrierEndpoints.Length - 1; i += 2)

@@ -10497,19 +10497,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseB:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 25
@@ -10578,19 +10578,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -10679,19 +10679,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 18
-      amber: 3
-      clearance: 2
+      green: 10
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 18
-      amber: 3
-      clearance: 2
+      green: 10
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -10780,19 +10780,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -10881,19 +10881,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -10982,19 +10982,19 @@ MonoBehaviour:
     junction: J01
     enabled: 1
     phaseA:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11083,19 +11083,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11164,19 +11164,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 10
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 10
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11265,19 +11265,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 10
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 10
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11366,19 +11366,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 12
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11467,19 +11467,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 12
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11568,19 +11568,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 8
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 8
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11669,19 +11669,19 @@ MonoBehaviour:
     junction: J02
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 12
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11770,19 +11770,19 @@ MonoBehaviour:
     junction: J03
     enabled: 1
     phaseA:
-      green: 20
+      green: 10
       amber: 3
       clearance: 2
     phaseB:
-      green: 55
+      green: 12
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 25
@@ -11871,19 +11871,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 12
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -11972,19 +11972,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 12
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12073,19 +12073,19 @@ MonoBehaviour:
     junction: J04
     enabled: 1
     phaseA:
-      green: 30
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 12
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12174,19 +12174,19 @@ MonoBehaviour:
     junction: J05
     enabled: 1
     phaseA:
-      green: 30
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 12
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12275,19 +12275,19 @@ MonoBehaviour:
     junction: 
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 12
+      amber: 2
+      clearance: 1
     phaseB:
-      green: 20
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 2
+      clearance: 1
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12376,19 +12376,19 @@ MonoBehaviour:
     junction: J06
     enabled: 1
     phaseA:
-      green: 30
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 20
+      green: 6
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12477,7 +12477,7 @@ MonoBehaviour:
     junction: N89
     enabled: 1
     phaseA:
-      green: 30
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
@@ -12485,11 +12485,11 @@ MonoBehaviour:
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12578,19 +12578,19 @@ MonoBehaviour:
     junction: N66
     enabled: 1
     phaseA:
-      green: 30
+      green: 12
       amber: 3
       clearance: 2
     phaseB:
-      green: 18
+      green: 5
       amber: 3
       clearance: 2
     phaseC:
-      green: 18
+      green: 4
       amber: 3
       clearance: 2
     phaseD:
-      green: 18
+      green: 12
       amber: 3
       clearance: 2
     offset: 0
@@ -12679,21 +12679,21 @@ MonoBehaviour:
     junction: N84
     enabled: 1
     phaseA:
-      green: 30
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 1
+      clearance: 1
     phaseB:
-      green: 12
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 1
+      clearance: 1
     phaseC:
-      green: 18
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 1
+      clearance: 1
     phaseD:
-      green: 18
-      amber: 3
-      clearance: 2
+      green: 6
+      amber: 1
+      clearance: 1
     offset: 0
     approaches:
     - id: 807363622b6b424098b91688f0797c4d

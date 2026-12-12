@@ -51,7 +51,8 @@ namespace AIT.Riding
                     return entry.vehicle;
                 if (turn.movementId == entry.turn.movementId
                     ? !turn.permitsFollowingInJunction || !entry.vehicle.AdvancingThrough(turn)
-                    : Array.IndexOf(turn.conflictingMovements, entry.turn.movementId) >= 0)
+                    : Array.IndexOf(turn.conflictingMovements, entry.turn.movementId) >= 0 &&
+                        !entry.vehicle.HasClearedConflict(car, turn, entry.turn))
                     return entry.vehicle;
             }
             return null;

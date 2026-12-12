@@ -13,10 +13,23 @@ internal static class DistrictWalkBake
     const int Population = 38;
 
     internal static void Build(Transform parent, RideTestSession session, DistrictTrafficFlow traffic,
-        DistrictGeometry layout, List<DistrictPavement.Layer> paving, IReadOnlyList<DistrictPlacedObstacle> obstacles,
+        DistrictGeometry layout, DistrictWalkMap map, IReadOnlyList<DistrictPlacedObstacle> obstacles,
         Dictionary<string, List<string>> parking, long sourceTicks, DistrictSignalLayout[] signals)
     {
-        var map = BakeSurface(paving, obstacles);
+        if (traffic)
+            foreach (var parkedVehicle in traffic.curbVehicles)
+            {
+                var box = parkedVehicle.GetComponent<BoxCollider>();
+                var bounds = new Bounds(box.center, box.size);
+                var point = parkedVehicle.transform.position;
+                var rotation = parkedVehicle.transform.rotation;
+                float range = bounds.center.magnitude + bounds.extents.magnitude + DistrictWalkMap.Radius;
+                var a = map.Cell(point - Vector3.one * range);
+                var b = map.Cell(point + Vector3.one * range);
+                for (int z = Mathf.Max(0, a.y); z <= Mathf.Min(map.depth - 1, b.y); z++)
+                    for (int x = Mathf.Max(0, a.x); x <= Mathf.Min(map.width - 1, b.x); x++)
+                        if (InsideParking(map.Point(x, z), point, rotation, bounds)) map.cells[z * map.width + x] = 0;
+            }
         ApplyControlledCrossings(map, layout, signals);
         var parked = obstacles.Where(obstacle => obstacle.parked).ToArray();
         map.sourceWriteUtcTicks = sourceTicks;
@@ -72,6 +85,7 @@ internal static class DistrictWalkBake
         }
         flow.walkers = actors.ToArray();
         var appearances = DistrictPedestrianLooks.Apply(flow.walkers);
+        if (traffic && flow.walkers.Length > 0) BuildCornerCrossings(flow, traffic, layout, obstacles, signals);
         var summary = new List<string>
         {
             $"Walk surface {map.width} × {map.depth}; {map.cells.Count(cell => cell != 0)} accessible samples at {DistrictWalkMap.CellSize:F2} m.",
@@ -83,6 +97,181 @@ internal static class DistrictWalkBake
         summary.AddRange(map.parkingChecks.Where(check => check.overlaps.Length > 0)
             .Select(check => $"重疊 {check.id} / {string.Join(", ", check.overlaps)}"));
         File.WriteAllLines("Personal/DistrictAuthoring/pedestrian-build.txt", summary);
+    }
+
+    internal static bool HasWalkPastParking(DistrictWalkMap map, Vector3 position, Quaternion rotation, Bounds bounds)
+    {
+        var forward = rotation * Vector3.forward;
+        var right = rotation * Vector3.right;
+        var centre = position + rotation * bounds.center;
+        centre.y = position.y;
+        float along = bounds.extents.z + .90f;
+        foreach (float offset in new[] { .63f, -.63f, 1.12f, -1.12f, -1.65f })
+        {
+            var side = centre + right * (Mathf.Sign(offset) * bounds.extents.x + offset);
+            if (!map.Nearest(side - forward * along, .50f, out var a) ||
+                !map.Nearest(side + forward * along, .50f, out var b) ||
+                InsideParking(a, position, rotation, bounds) || InsideParking(b, position, rotation, bounds)) continue;
+            if (map.Route(a, b, 500, point => (point - centre).sqrMagnitude < 25 &&
+                !InsideParking(point, position, rotation, bounds), allowCrossings: false) is { Length: > 1 }) return true;
+        }
+        return false;
+    }
+
+    static bool InsideParking(Vector3 point, Vector3 position, Quaternion rotation, Bounds bounds)
+    {
+        var local = Quaternion.Inverse(rotation) * (point - position) - bounds.center;
+        return Mathf.Abs(local.x) < bounds.extents.x + DistrictWalkMap.Radius &&
+            Mathf.Abs(local.z) < bounds.extents.z + DistrictWalkMap.Radius;
+    }
+
+    static void BuildCornerCrossings(DistrictPedestrianFlow flow, DistrictTrafficFlow traffic,
+        DistrictGeometry layout, IReadOnlyList<DistrictPlacedObstacle> obstacles, DistrictSignalLayout[] signals)
+    {
+        var sites = new List<RideHazardSite>();
+        var map = flow.map;
+        int corners = 0, refuge = 0, walkable = 0, screened = 0;
+        int group = 0;
+        var controlled = signals.SelectMany(signal => signal.footprints).Select(footprint => footprint.id).ToHashSet();
+        var arms = layout.roads.SelectMany(road => new[] { (node: road.street.start, road, start: true), (node: road.street.end, road, start: false) })
+            .ToLookup(arm => arm.node);
+        foreach (var junction in arms.Where(group => group.Count() >= 3 && !controlled.Contains(group.Key)))
+        {
+            foreach (var entry in junction)
+            {
+                if (entry.road.street.LaneCount > 2) continue;
+                var entrySection = entry.road.curve.AtDistance(entry.start ? 0 : entry.road.curve.Length);
+                var centre = DistrictGeometry.World(entrySection.point);
+                var forward = DistrictGeometry.World(entrySection.forward * (entry.start ? -1 : 1));
+                var right = CityRoadNetwork.Right(forward);
+                float lane = entry.road.street.Shared ? entrySection.width * .22f : entry.road.street.LaneWidth(entrySection.width) * .5f;
+                if (entry.road.street.surfaceMarks.Any(mark => (mark.kind is DistrictMarkKind.Crosswalk or DistrictMarkKind.StopLine) &&
+                    Mathf.Abs(mark.station - entrySection.distance) < 10)) continue;
+                var area = new Rect(new Vector2(centre.x, centre.z) - Vector2.one * 28, Vector2.one * 56);
+                var nearby = obstacles.Where(item => item.bounds.Overlaps(area) && !item.parked).ToArray();
+                foreach (var side in junction.Where(arm => arm.road != entry.road))
+                {
+                    var spurStart = side.road.curve.AtDistance(side.start ? 0 : side.road.curve.Length);
+                    var outward = DistrictGeometry.World(spurStart.forward * (side.start ? 1 : -1));
+                    float sideOfRoad = Vector3.Dot(outward, right);
+                    if (Mathf.Abs(sideOfRoad) < .55f || Mathf.Abs(Vector3.Dot(outward, forward)) > .77f) continue;
+                    if (side.road.street.surfaceMarks.Any(mark => mark.kind == DistrictMarkKind.Crosswalk &&
+                        Mathf.Abs(mark.station - spurStart.distance) < 10)) continue;
+                    corners++;
+                    group++;
+                    float edge = entrySection.width * .5f;
+                    var exitDirection = right * -Mathf.Sign(sideOfRoad);
+                    var offsets = new[] { -2f, 1f, 3.8f, 6f };
+                    foreach (float offset in offsets)
+                    {
+                        if (!map.Nearest(centre + exitDirection * (edge + .27f) + forward * offset, 1.40f, out var destination,
+                            DistrictWalkMap.Roadside) || Vector3.Dot(destination - centre, exitDirection) < edge - .65f) continue;
+                        refuge++;
+                        foreach (float depth in new[] { 5f, 7f, 9.2f, 11.5f })
+                        {
+                            var section = side.road.curve.AtDistance(spurStart.distance + depth * (side.start ? 1 : -1));
+                            var start = AtGround(DistrictGeometry.World(section.At(Vector2.Dot(section.Right,
+                                new Vector2(forward.x, forward.z)) < 0 ? 1.05f : -1.05f)));
+                            if (!map.CanWalk(start, destination)) continue;
+                            walkable++;
+                            float fraction = (lane - Vector3.Dot(start - centre, right)) / Vector3.Dot(destination - start, right);
+                            var hit = AtGround(Vector3.Lerp(start, destination, fraction));
+                            if (fraction is <= 0 or >= 1 || Mathf.Abs(Vector3.Dot(hit - centre, forward)) > 6 ||
+                                !nearby.Any(item => Hidden(item, hit - forward * 14, start) || Hidden(item, hit - forward * 20, start))) continue;
+                            screened++;
+                            sites.Add(new RideHazardSite { id = $"{junction.Key}-{entry.road.street.id}-{side.road.street.id}-{depth:F0}-{offset:F0}",
+                                kind = RideHazardKind.PedestrianCrossing, approach = forward, conflict = hit, speed = 3.05f,
+                                roadsideGroup = group, occluderEdges = Occluders(nearby, start, hit, forward),
+                                path = new[] { start, hit, destination } });
+                        }
+                    }
+                }
+            }
+        }
+        foreach (var road in layout.roads)
+        {
+            if (road.street.LaneCount > 2) continue;
+            float last = road.sections[^1].distance - 2.5f;
+            for (float station = road.sections[0].distance + 2.5f; station <= last; station += 3f)
+            {
+                var section = road.curve.AtDistance(station);
+                if (section.width is < 4.3f or > 11.5f || road.street.surfaceMarks.Any(mark =>
+                    (mark.kind is DistrictMarkKind.Crosswalk or DistrictMarkKind.StopLine) && Mathf.Abs(mark.station - station) < 9)) continue;
+                var centre = DistrictGeometry.World(section.point);
+                var area = new Rect(new Vector2(centre.x, centre.z) - Vector2.one * 30, Vector2.one * 60);
+                var nearby = obstacles.Where(item => item.bounds.Overlaps(area)).ToArray();
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    var forward = DistrictGeometry.World(section.forward * sign);
+                    var right = CityRoadNetwork.Right(forward);
+                    float lane = road.street.Shared ? section.width * .22f : road.street.LaneWidth(section.width) * .5f;
+                    var conflict = centre + right * lane;
+                    float edge = section.width * .5f;
+                    Vector3 end = AtGround(centre + right * (edge + .48f) + forward * 1.5f);
+                    if (map.Surface(end) == 0) continue;
+                    foreach (float skew in new[] { -2.5f, -4f, .75f, 2.5f })
+                    {
+                        Vector3 start = AtGround(centre - right * (edge + 1.15f) + forward * skew);
+                        if (!map.CanWalk(start, end) || !nearby.Any(item => !item.parked && Hidden(item, conflict - forward * 13, start))) continue;
+                        if (sites.Any(site => site.id.StartsWith(road.street.id + "-") && (site.conflict - conflict).sqrMagnitude < 36 &&
+                            Vector3.Dot(site.approach, forward) > .9f)) break;
+                        var axis = end - start;
+                        float fraction = Vector3.Dot(conflict - start, right) / Vector3.Dot(axis, right);
+                        Vector3 hit = AtGround(start + axis * fraction);
+                        var destination = AtGround(end + forward * 3.6f);
+                        var path = map.CanWalk(end, destination) ? new[] { start, hit, end, destination } : new[] { start, hit, end };
+                        sites.Add(new RideHazardSite { id = $"{road.street.id}-{sign}-{station:F0}", kind = RideHazardKind.PedestrianCrossing,
+                            approach = forward, conflict = hit, speed = 2.85f, roadsideGroup = ++group,
+                            occluderEdges = Occluders(nearby, start, hit, forward), path = path });
+                        break;
+                    }
+                }
+            }
+        }
+        traffic.cornerCrossings = sites.ToArray();
+        if (sites.Count > 0)
+        {
+            var visual = flow.walkers[0];
+            var actor = Object.Instantiate(visual.body.gameObject, traffic.transform).AddComponent<RideHazardActor>();
+            actor.name = "轉角穿越行人";
+            actor.body = actor.GetComponent<CapsuleCollider>();
+            actor.animationPlayer = actor.GetComponentInChildren<Animation>();
+            actor.idle = visual.idle;
+            actor.stride = visual.walk;
+            actor.wheels = Array.Empty<Transform>();
+            actor.turnLamps = Array.Empty<Renderer>();
+            actor.gameObject.SetActive(false);
+            traffic.cornerPedestrian = actor;
+        }
+        File.WriteAllLines("Personal/DistrictAuthoring/corner-crossings.txt", new[] { $"{sites.Count} corner crossing paths.",
+            $"Approaches {corners}, refuge checks {refuge}, walkable routes {walkable}, screened {screened}." }
+            .Concat(sites.Select(site => $"{site.id} · {site.conflict:F2}")));
+
+        Vector3 AtGround(Vector3 point)
+        {
+            point.y = DistrictWalkMap.Height(map.Surface(point));
+            return point;
+        }
+
+        static Vector3[] Occluders(IEnumerable<DistrictPlacedObstacle> items, Vector3 start, Vector3 hit, Vector3 forward)
+        {
+            var eye = hit - forward * 28;
+            var area = Rect.MinMaxRect(Mathf.Min(start.x, eye.x) - 4, Mathf.Min(start.z, eye.z) - 4,
+                Mathf.Max(start.x, eye.x) + 4, Mathf.Max(start.z, eye.z) + 4);
+            return items.Where(item => item.localBounds.max.y > 1.5f && item.bounds.Overlaps(area))
+                .SelectMany(item => item.outline.SelectMany((point, index) => new[] { DistrictGeometry.World(point),
+                    DistrictGeometry.World(item.outline[(index + 1) % item.outline.Length]) })).ToArray();
+        }
+
+        static bool Hidden(DistrictPlacedObstacle item, Vector3 eye, Vector3 person)
+        {
+            for (float t = .08f; t < 1; t += .035f)
+            {
+                var sample = Vector3.Lerp(eye, person, t);
+                if (item.Within(new Vector2(sample.x, sample.z), 0)) return true;
+            }
+            return false;
+        }
     }
 
     internal static void ApplyControlledCrossings(DistrictWalkMap map, DistrictGeometry layout, DistrictSignalLayout[] signals)

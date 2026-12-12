@@ -21,6 +21,7 @@ namespace AIT.Riding
             internal float stalled, retryAfter;
             internal float progressAt, recoveryRetry, blockedUntil, holdUntil;
             internal bool walking, retreating, recovering;
+            internal bool leavingEvent;
             internal Vector3 velocity, previous, passDirection;
             internal Vector3 progressPosition, yieldingVehiclePosition;
             internal Quaternion previousRotation;
@@ -29,6 +30,7 @@ namespace AIT.Riding
         }
 
         static readonly int[] Steering = { 0, 25, -25, 50, -50, 76, -76 };
+        static readonly int[] CrossingSteering = { 0, 25, -25, 50, -50, 76, -76, 110, -110, 145, -145, 180 };
         static readonly float[] RefugeOffsets = { .9f, -.9f, 1.4f, -1.4f, 2.1f, -2.1f };
         public RideTestSession session;
         public DistrictTrafficFlow traffic;
@@ -38,11 +40,14 @@ namespace AIT.Riding
         public int CrossingCount { get; private set; }
         readonly Dictionary<string, DistrictSignalController> signals = new();
         RideMirror[] mirrors = Array.Empty<RideMirror>();
-        const float BodyRadius = .26f, Separation = .65f;
+        const float BodyRadius = .26f, Separation = .65f, CrossingSetback = .9f, CrosswalkDrift = 3f, SecondYield = 6f;
+        readonly Dictionary<int, Vector3> waitingPoints = new();
         float walkTime;
+        int authoredWalkers = -1;
 
         void OnEnable()
         {
+            if (authoredWalkers < 0) authoredWalkers = walkers.Length;
             if (session) session.SessionEvent += OnSessionEvent;
             if (session) mirrors = session.GetComponentsInChildren<RideMirror>(true);
             signals.Clear();
@@ -65,6 +70,13 @@ namespace AIT.Riding
 
         void ResetWalkers()
         {
+            for (int i = authoredWalkers; i < walkers.Length; i++)
+            {
+                ReleaseCrossing(walkers[i]);
+                walkers[i].body.gameObject.SetActive(false);
+                Destroy(walkers[i].body.gameObject);
+            }
+            if (walkers.Length > authoredWalkers) Array.Resize(ref walkers, authoredWalkers);
             YieldCount = CrossingCount = 0;
             foreach (var walker in walkers)
             {
@@ -94,6 +106,8 @@ namespace AIT.Riding
             for (int i = 0; i < walkers.Length; i++)
             {
                 var walker = walkers[i];
+                if (i >= authoredWalkers && walker.body && walker.body.gameObject.activeInHierarchy && OutsideView(walker.body.position))
+                    walker.body.gameObject.SetActive(false);
                 if (!walker.body || !walker.body.gameObject.activeInHierarchy || walker.route is not { Length: > 1 })
                 {
                     ReleaseCrossing(walker);
@@ -170,6 +184,18 @@ namespace AIT.Riding
                         }
                     }
                 }
+                else if (walker.leavingEvent && walker.next == walker.route.Length - 1)
+                {
+                    Vector3[] extension = null;
+                    if (walkTime >= walker.retryAfter)
+                    {
+                        walker.retryAfter = walkTime + .45f;
+                        extension = WalkAway(position, walker.body.forward);
+                    }
+                    if (extension is not { Length: > 1 }) { Stop(walker); return; }
+                    walker.route = extension;
+                    walker.next = 1;
+                }
                 else walker.next = (walker.next + 1) % walker.route.Length;
                 target = Target(walker);
             }
@@ -179,14 +205,13 @@ namespace AIT.Riding
                 if (indexOfLink >= 0)
                 {
                     var link = map.crossings[indexOfLink];
-                    if (Flat(link.entry - position).sqrMagnitude <= .13f * .13f)
+                    var waiting = WaitingPoint(indexOfLink);
+                    if (Flat(waiting - position).sqrMagnitude <= .13f * .13f)
                     {
-                        float seconds = Flat(link.exit - link.entry).magnitude / walker.speed + .65f;
-                        if (signals.TryGetValue(link.junction, out var signal) && signal.PedestrianWindow(link.approach, seconds) &&
-                            CrossingPathAvailable(index, link) &&
-                            (!traffic || traffic.WalkerCrossingClear(link.entry, link.exit)) &&
-                            signal.TryBeginCrossing(link.approach, seconds))
+                        // On a walk signal the pedestrian steps out; each step still needs clear space ahead.
+                        if (signals.TryGetValue(link.junction, out var signal) && signal.PedestrianWindow(link.approach))
                         {
+                            signal.BeginCrossing(link.approach);
                             walker.crossing = indexOfLink;
                             session.Emit("pedestrian_crossing_start", $"{walker.body.name};junction={link.junction};mark={link.mark}");
                             Cross(index, walker, link);
@@ -194,19 +219,22 @@ namespace AIT.Riding
                         else Stop(walker);
                         return;
                     }
-                    target = link.entry;
+                    target = waiting;
                 }
             }
             var desired = Flat(target - position);
             if (desired.sqrMagnitude < .000001f) { Stop(walker); return; }
             float step = Mathf.Min(desired.magnitude, walker.speed * dt);
             desired.Normalize();
+            bool walkableHeading = false;
             foreach (int angle in Steering)
             {
                 var heading = Quaternion.Euler(0, angle, 0) * desired;
                 var next = position + heading * step;
                 var probe = position + heading * Mathf.Min(.48f, Mathf.Max(step, Flat(target - position).magnitude));
-                if (!map.CanWalk(position, probe) || !PeopleClear(index, position, next, probe) ||
+                if (!map.CanWalk(position, probe)) continue;
+                walkableHeading = true;
+                if (!PeopleClear(index, position, next, probe) ||
                     traffic && !traffic.WalkerStepClear(position, next, probe)) continue;
                 Walk(walker, next, heading, step);
                 return;
@@ -224,11 +252,15 @@ namespace AIT.Riding
                 }
                 return;
             }
-            if (walker.stalled > .32f && walker.yieldingTo < 0 && Time.fixedTime >= walker.retryAfter)
+            if (walker.stalled > .32f && walker.yieldingTo < 0 && walkTime >= walker.retryAfter)
             {
-                walker.retryAfter = Time.fixedTime + .65f;
+                walker.retryAfter = walkTime + .65f;
                 ResolvePassing(index, walker, desired);
-                if (walker.yieldingTo < 0 && !map.CanWalk(position, target))
+                // A straight line to the target can clip a kerb corner that the shorter step probes catch.
+                // When no heading is walkable, follow cell centres instead of the simplified straight line.
+                if (walker.yieldingTo < 0 && !walkableHeading)
+                    SetDetour(walker, map.Route(position, target, 8500, _ => true, allowCrossings: false));
+                else if (walker.yieldingTo < 0 && !map.CanWalk(position, target))
                     SetDetour(walker, map.Route(position, target, 8500, allowCrossings: false));
                 if (walker.yieldingTo < 0 && traffic && walker.stalled > 1.1f)
                     RejoinAroundTraffic(index, walker);
@@ -242,6 +274,39 @@ namespace AIT.Riding
                 (vehicle.transform.position - walker.body.position).sqrMagnitude) return;
             walker.blockingVehicle = vehicle;
             walker.blockedUntil = walkTime + .20f;
+        }
+
+        internal bool AdoptCrossing(RideHazardActor actor)
+        {
+            var position = actor.transform.position;
+            var direction = actor.transform.forward;
+            var connector = WalkAway(position, direction);
+            if (connector is not { Length: > 1 }) return false;
+
+            var walker = new Walker
+            {
+                body = actor.transform, visual = actor.transform.GetChild(0),
+                animation = actor.animationPlayer, idle = actor.idle, walk = actor.stride,
+                route = connector, speed = 1.35f, referenceSpeed = 1.32f, next = 1, leavingEvent = true,
+                previous = position, previousRotation = actor.transform.rotation, yieldingTo = -1,
+                velocity = direction * 1.35f
+            };
+            NoteProgress(walker, position);
+            Array.Resize(ref walkers, walkers.Length + 1);
+            walkers[^1] = walker;
+            Play(walker, true);
+            return true;
+        }
+
+        Vector3[] WalkAway(Vector3 from, Vector3 forward)
+        {
+            Vector3[] Find(float minDistance, float ahead) => map.Refuge(from, point =>
+                (point - from).sqrMagnitude >= minDistance * minDistance && (point - from).sqrMagnitude <= 64 &&
+                Vector3.Dot(point - from, forward) > ahead &&
+                traffic.CornerRefugeClear(point) && (!session.roadNetwork.IsDrivable(point) ||
+                    (map.Surface(point) & (DistrictWalkMap.Roadside | DistrictWalkMap.Sidewalk)) != 0),
+                (a, b) => traffic.CornerRefugeClear(b), 1650);
+            return Find(4, 2.2f) ?? Find(4, -8) ?? Find(2.4f, -8);
         }
 
         void NoteProgress(Walker walker, Vector3 position)
@@ -331,13 +396,23 @@ namespace AIT.Riding
         bool HasStoppedWalkerAhead(int index, Walker walker, Vector3 position)
         {
             var desired = Flat(Target(walker) - position).normalized;
-            for (int i = 0; i < index; i++)
+            for (int i = 0; i < walkers.Length; i++)
             {
                 var other = walkers[i];
-                if (!other.body || !other.body.gameObject.activeInHierarchy || other.crossing >= 0 ||
+                if (i == index || !other.body || !other.body.gameObject.activeInHierarchy || other.crossing >= 0 ||
                     other.recovering || other.velocity.sqrMagnitude > .10f) continue;
+                // The walker listed later gives way first. If that one is still stuck after its turn, this one does.
+                if (i > index && walkTime - other.progressAt < SecondYield) continue;
                 var delta = Flat(other.body.position - position);
-                if (delta.sqrMagnitude < 1.7f * 1.7f && Vector3.Dot(desired, delta) > .25f) return true;
+                if (delta.sqrMagnitude >= 1.7f * 1.7f) continue;
+                if (Vector3.Dot(desired, delta) > .25f) return true;
+                // Near a wall or kerb, the open way can turn well away from the target. A person standing
+                // in one of the steering headings the walk map allows blocks the walker as well.
+                foreach (int angle in Steering)
+                {
+                    var heading = Quaternion.Euler(0, angle, 0) * desired;
+                    if (Vector3.Dot(heading, delta) > .25f && map.CanWalk(position, position + heading * .48f)) return true;
+                }
             }
             return false;
         }
@@ -362,30 +437,21 @@ namespace AIT.Riding
             => map.CrossingBetween(walker.route[(destination + walker.route.Length - 1) % walker.route.Length],
                 walker.route[destination]);
 
-        bool CrossingPathAvailable(int index, DistrictWalkMap.Crossing link)
+        // Wait back on the pavement, clear of vehicles turning past the kerb, and step out from there.
+        Vector3 WaitingPoint(int link)
         {
-            for (int i = 0; i < walkers.Length; i++)
+            if (waitingPoints.TryGetValue(link, out var point)) return point;
+            var crossing = map.crossings[link];
+            var back = Flat(crossing.entry - crossing.exit).normalized;
+            point = crossing.entry;
+            for (float setback = CrossingSetback; setback > .05f; setback -= .15f)
             {
-                var other = walkers[i];
-                if (i == index || other.crossing < 0 || !other.body || !other.body.gameObject.activeInHierarchy) continue;
-                var active = map.crossings[other.crossing];
-                if (CrossingPathsTouch(link.entry, link.exit, other.body.position, active.exit)) return false;
+                var candidate = crossing.entry + back * setback;
+                if (!map.CanWalk(crossing.entry, candidate)) continue;
+                point = candidate;
+                break;
             }
-            return true;
-        }
-
-        static bool CrossingPathsTouch(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
-        {
-            if (DistanceToSegment(c, a, b) < Separation || DistanceToSegment(d, a, b) < Separation ||
-                DistanceToSegment(a, c, d) < Separation || DistanceToSegment(b, c, d) < Separation) return true;
-            var u = Flat(b - a);
-            var v = Flat(d - c);
-            var offset = Flat(c - a);
-            float denominator = Vector3.Cross(u, v).y;
-            if (Mathf.Abs(denominator) < .00001f) return false;
-            float alongA = Vector3.Cross(offset, v).y / denominator;
-            float alongB = Vector3.Cross(offset, u).y / denominator;
-            return alongA is > 0 and < 1 && alongB is > 0 and < 1;
+            return waitingPoints[link] = point;
         }
 
         bool LeaveCrossingExitClear(int index, Walker walker, Vector3 position)
@@ -442,11 +508,16 @@ namespace AIT.Riding
                 session.Emit("pedestrian_crossing_end", $"{walker.body.name};junction={link.junction};mark={link.mark}");
                 return;
             }
-            var heading = remaining.normalized;
+            var desired = remaining.normalized;
             float step = Mathf.Min(walker.speed * Time.fixedDeltaTime, remaining.magnitude);
-            var next = position + heading * step;
-            var probe = position + heading * Mathf.Min(.42f, remaining.magnitude);
-            if (!PeopleClear(index, position, next, probe) || traffic && !traffic.WalkerStepClear(position, next, probe))
+            Vector3 heading = default, next = default;
+            // Head for the far kerb. When a stopped vehicle stands in the way, walk along it; otherwise step
+            // around whoever is in the way on the crosswalk, or back away so a vehicle stopped in front can clear.
+            bool open = TryHeading(desired, false);
+            if (!open && traffic && traffic.AlongStoppedVehicle(position, desired, out var along)) open = TryHeading(along, true);
+            for (int i = 1; !open && i < CrossingSteering.Length; i++)
+                open = TryHeading(Quaternion.Euler(0, CrossingSteering[i], 0) * desired, true);
+            if (!open)
             {
                 Stop(walker);
                 return;
@@ -460,6 +531,15 @@ namespace AIT.Riding
                 Quaternion.LookRotation(heading), Time.fixedDeltaTime * 420));
             walker.travelled += step;
             Play(walker, true);
+
+            bool TryHeading(Vector3 direction, bool detour)
+            {
+                heading = direction;
+                next = position + heading * step;
+                if (detour && DistanceToSegment(next, link.entry, link.exit) > CrosswalkDrift) return false;
+                var probe = position + heading * Mathf.Min(.42f, remaining.magnitude);
+                return PeopleClear(index, position, next, probe) && (!traffic || traffic.WalkerStepClear(position, next, probe));
+            }
         }
 
         void ReleaseCrossing(Walker walker)

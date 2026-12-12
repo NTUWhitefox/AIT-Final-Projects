@@ -101,10 +101,12 @@ public static class DistrictRideBake
             data.movements = junction.movements.Select(BakeMovement).ToArray();
         }
         var obstacles = BuildBuildings(roadRoot.transform, buildings);
+        var walkMap = DistrictWalkBake.BakeSurface(paving, obstacles);
         var navigation = DistrictTrafficBake.Build(roadRoot.transform, session, layout, signalLayouts,
-            unsignalizedLayouts, network, obstacles, out var parking);
+            unsignalizedLayouts, network, obstacles, walkMap, out var parking);
         DistrictWalkBake.Build(roadRoot.transform, session, roadRoot.GetComponentInChildren<DistrictTrafficFlow>(),
-            layout, paving, obstacles, parking, File.GetLastWriteTimeUtc(authoring.path).Ticks, signalLayouts);
+            layout, walkMap, obstacles.Where(obstacle => !obstacle.movingParking).ToArray(), parking,
+            File.GetLastWriteTimeUtc(authoring.path).Ticks, signalLayouts);
         DistrictNavigationBake.Build(roadRoot, session, layout, buildings, navigation, Output);
         EditorSceneManager.CloseScene(authoring, true);
         SceneManager.SetActiveScene(scene);
@@ -169,10 +171,11 @@ public static class DistrictRideBake
             var visual = model.CreateVisual(root.transform, building.id + " · " + model.label, building: building,
                 saveMaterial: SaveMaterial);
             DistrictBuildingModel.SetPose(visual.transform, building);
-            var obstacle = new DistrictPlacedObstacle(building, model);
+            var obstacle = new DistrictPlacedObstacle(building, model) { visual = visual };
             obstacles.Add(obstacle);
             if (obstacle.parked)
             {
+                visual.AddComponent<RideParkedVehicle>();
                 var collider = visual.AddComponent<BoxCollider>();
                 collider.center = obstacle.localBounds.center;
                 collider.size = obstacle.localBounds.size;

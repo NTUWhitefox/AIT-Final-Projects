@@ -134,8 +134,8 @@ namespace AIT.Riding
             }
         }
 
-        internal Vector3[] Refuge(Vector3 from, Func<Vector3, bool> suitable, Func<Vector3, Vector3, bool> canStep)
-            => Search(from, 540, index => suitable(Point(index % width, index / width)), (_, _) => 0,
+        internal Vector3[] Refuge(Vector3 from, Func<Vector3, bool> suitable, Func<Vector3, Vector3, bool> canStep, int searchLimit = 540)
+            => Search(from, searchLimit, index => suitable(Point(index % width, index / width)), (_, _) => 0,
                 null, canStep, false);
 
         Vector3[] Search(Vector3 from, int searchLimit, Func<int, bool> atGoal, Func<int, int, float> estimate,
