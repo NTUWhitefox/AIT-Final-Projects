@@ -160,7 +160,7 @@ namespace AIT.Riding
             ParkedLook = true;
         }
 
-        void ReturnToMenu() => session.SetupUI.Open();
+        void ReturnToMenu() => session.OpenMenu();
 
         public void Dismiss()
         {

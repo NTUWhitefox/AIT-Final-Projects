@@ -35,7 +35,7 @@ namespace AIT.Riding.Editor
         {
             for (int i = 0; i < SceneManager.sceneCount; ++i)
                 foreach (var root in SceneManager.GetSceneAt(i).GetRootGameObjects())
-                    if (root.GetComponentInChildren<RideTestSession>(true)) return true;
+                    if (root.GetComponentInChildren<RideTestSession>(true) || root.GetComponentInChildren<RideStudyLauncher>(true)) return true;
             return false;
         }
 

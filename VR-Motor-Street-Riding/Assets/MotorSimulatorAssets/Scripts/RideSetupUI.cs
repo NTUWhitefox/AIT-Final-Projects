@@ -35,6 +35,9 @@ namespace AIT.Riding
         bool menuWasHeld, anchored, startRequested, startNavigation, pickOrigin;
         enum Page { Home, Settings, Navigation, Pilot, Formal }
         Page page;
+        // Study build: stays hidden (no auto-open, no left-X) and only F2 brings it up for
+        // on-site handlebar calibration; F2 again returns to the participant panel.
+        internal bool Dormant;
         string message = "", profileName;
         float nextStatus, startRequestedAt;
 
@@ -83,7 +86,7 @@ namespace AIT.Riding
             status = Label(panel, "", new Vector2(0, 260), new Vector2(860, 100), 25);
             pageRoot = Rect("Controls", panel, new Vector2(0, -40), new Vector2(900, 470));
             help = Label(panel, "", new Vector2(0, -345), new Vector2(880, 70), 26);
-            Open();
+            if (!Dormant) Open();
         }
 
         public void Open()
@@ -91,6 +94,7 @@ namespace AIT.Riding
             if (!session || !MenuCanvas) return;
             if (session.Running) { session.Pause("Opened ride menu"); return; }
             if (session.districtMap) session.districtMap.Dismiss();
+            if (session.StudyUI && session.StudyUI.IsOpen) session.StudyUI.Close();
             session.Display.ReleaseDesktopPointer();
             startRequested = false;
             IsOpen = true;
@@ -137,13 +141,17 @@ namespace AIT.Riding
         }
         void Update()
         {
-            if (Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame) Open();
-            if (IsOpen && Keyboard.current != null) HandleFormalKeys(Keyboard.current);
+            if (Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame)
+            {
+                if (Dormant && IsOpen) { Close(); session.OpenMenu(); }
+                else Open();
+            }
+            if (IsOpen && !Dormant && Keyboard.current != null) HandleFormalKeys(Keyboard.current);
             if (session.Display.Mode == RideDisplayMode.VR)
             {
                 var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 bool menuHeld = left.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool pressed) && pressed;
-                if (menuHeld && !menuWasHeld && !IsOpen) Open();
+                if (menuHeld && !menuWasHeld && !IsOpen && !Dormant) Open();
                 menuWasHeld = menuHeld;
             }
             if (IsOpen)

@@ -13,8 +13,10 @@ namespace AIT.Riding
     public static class RideLaunchRequest
     {
         public static RideDisplayMode Mode = RideDisplayMode.VR;
+        // Set by RideStudyLauncher before the ride scene loads: run the participant flow.
+        public static bool Study;
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void Reset() { Mode = RideDisplayMode.VR; }
+        static void Reset() { Mode = RideDisplayMode.VR; Study = false; }
     }
 
     [DefaultExecutionOrder(-100)]
@@ -82,17 +84,17 @@ namespace AIT.Riding
             bool parkedLook = session.districtMap && session.districtMap.ParkedLook;
             if ((session.Running || parkedLook) && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
             {
-                if (parkedLook) session.SetupUI.Open();
+                if (parkedLook) session.OpenMenu();
                 else session.Pause("Desktop view released");
                 return;
             }
-            if (!desktopHasFocus || (!session.Running && !parkedLook) || session.Inspecting || session.SetupUI.IsOpen || Mouse.current == null)
+            if (!desktopHasFocus || (!session.Running && !parkedLook) || session.Inspecting || session.MenuOpen || Mouse.current == null)
             { ReleaseDesktopPointer(); return; }
             // The Editor can release a locked cursor itself (for example with Esc).
             // Pause rather than immediately taking the pointer back from the user.
             if (desktopPointerCaptured && Cursor.lockState != CursorLockMode.Locked)
             {
-                if (parkedLook) session.SetupUI.Open();
+                if (parkedLook) session.OpenMenu();
                 else session.Pause("Desktop pointer released");
                 ReleaseDesktopPointer(); return;
             }

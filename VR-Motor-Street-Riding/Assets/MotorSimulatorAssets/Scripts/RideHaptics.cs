@@ -66,6 +66,9 @@ namespace AIT.Riding
 
         bool AnyEnabled => session.Settings.hapticTurnCues || session.Settings.hapticFrontCues || session.Settings.hapticBlindSpotCues;
         public bool Busy => active.HasValue && Time.realtimeSinceStartup < activeUntil;
+        // Cues actually written to the handlebar, per kind (tutorial stages wait on these).
+        readonly int[] sent = new int[5];
+        public int Sent(RideHapticCue cue) => sent[(int)cue];
         public bool PortOpen => session.input.HasPico && session.input.Pico.PortOpen;
 
         public void Configure(RideTestSession owner)
@@ -105,6 +108,7 @@ namespace AIT.Riding
         {
             string preempted = Busy ? $"preempted={activeId}:{active}" : "";
             if (!session.input.Pico.QueueLine(Command(cue))) return Log(id, cue, "no_port", reason);
+            sent[(int)cue]++;
             active = cue;
             activeId = id;
             activeUntil = Time.realtimeSinceStartup + Duration(cue) + DoneSlackSeconds;

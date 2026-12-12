@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/Scenes/ExperimentStudy.unity
+    guid: 451d19da2914465cac8c8908a94affe0
+  - enabled: 1
     path: Assets/Scenes/DistrictRide.unity
     guid: 48acfc515cd1c074bb53b00b1a1d21f8
   m_configObjects:

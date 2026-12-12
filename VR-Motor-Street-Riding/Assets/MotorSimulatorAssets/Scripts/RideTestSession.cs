@@ -23,6 +23,11 @@ namespace AIT.Riding
         public RideTestSettings Settings { get; private set; }
         public RideDisplay Display { get; private set; }
         public RideSetupUI SetupUI { get; private set; }
+        public RideStudyUI StudyUI { get; private set; }
+        public bool MenuOpen => (SetupUI && SetupUI.IsOpen) || (StudyUI && StudyUI.IsOpen);
+        // The panel a pause or the rider's menu button brings up: the participant panel in the
+        // study build, otherwise the developer menu.
+        public void OpenMenu() { if (StudyUI) StudyUI.Open(); else if (SetupUI) SetupUI.Open(); }
         // Handlebar vibration cues (Pico PAT patterns); see RideHaptics.Cue.
         public RideHaptics Haptics { get; private set; }
         public RideNavigationTrial Navigation { get; private set; }
@@ -68,6 +73,7 @@ namespace AIT.Riding
             Display = gameObject.AddComponent<RideDisplay>();
             Display.Configure(this, RideLaunchRequest.Mode);
             SetupUI = gameObject.AddComponent<RideSetupUI>();
+            SetupUI.Dormant = RideLaunchRequest.Study;
             Haptics = gameObject.AddComponent<RideHaptics>();
             Haptics.Configure(this);
             gameObject.AddComponent<RideHapticTriggers>().Configure(this);
@@ -77,6 +83,7 @@ namespace AIT.Riding
             Hazards = GetComponent<RideHazardEvents>();
             if (Hazards) Hazards.Configure(this);
             SetupUI.Configure(this);
+            if (RideLaunchRequest.Study) { StudyUI = gameObject.AddComponent<RideStudyUI>(); StudyUI.Configure(this); }
             previousSource = Settings.inputSource;
             oldFixedStep = Time.fixedDeltaTime;
             Time.fixedDeltaTime = 1f / 90;
@@ -117,7 +124,7 @@ namespace AIT.Riding
             else if (CurrentInput.pausePressed && !(districtMap && districtMap.IsOpen))
             {
                 if (Running) Pause("Rider paused");
-                else if (Display.Mode == RideDisplayMode.VR) SetupUI.Open();
+                else if (Display.Mode == RideDisplayMode.VR) OpenMenu();
                 else TryStart();
             }
             course.Measure(StageIndex, Model.position, out float offset, out float progress);
@@ -260,6 +267,7 @@ namespace AIT.Riding
             if (launchNavigation) Navigation.BeginSelected();
             if (districtMap) districtMap.Dismiss();
             SetupUI.Close();
+            if (StudyUI) StudyUI.Close();
             Running = true; Status = "Riding";
             Pilot.Started();
             if (Navigation) Navigation.RideStarted();
@@ -288,7 +296,7 @@ namespace AIT.Riding
             {
                 Pilot.Interrupted();
                 Emit("pause", reason);
-                if (SetupUI) SetupUI.Open();
+                OpenMenu();
             }
         }
 
