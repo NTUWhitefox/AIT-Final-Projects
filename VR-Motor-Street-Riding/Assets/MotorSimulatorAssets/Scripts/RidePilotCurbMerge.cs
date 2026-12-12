@@ -55,21 +55,25 @@ namespace AIT.Riding
         internal Vector3 TargetPosition => active.Vehicle.transform.position + Vector3.up * 1.95f;
         internal string DebugStatus => $"臨停駛出 · 突發 {Presented} · 正常 {normal} · 取消 {cancelled}\n{status}";
 
-        internal static int SiteCount(DistrictTrafficFlow traffic, RideNavigationPlan plan)
+        internal static int SiteCount(DistrictTrafficFlow traffic, RideNavigationPlan plan, bool rolling = false)
         {
             int count = 0;
             foreach (var vehicle in traffic.curbVehicles)
-                if (RouteStation(plan, vehicle.curbMerge) >= 0) count++;
+                if (RouteStation(plan, vehicle.curbMerge, rolling) >= 0) count++;
             return count;
         }
 
-        static float RouteStation(RideNavigationPlan plan, RideCurbMergeSite site)
+        static float RouteStation(RideNavigationPlan plan, RideCurbMergeSite site, bool rolling)
         {
             if (plan == null) return 0;
             float station = plan.FindDirectedStation(site.conflict, site.approach, 2.1f);
             if (station < 12 || station >= plan.Length - 10) return -1;
+            // A rolling route turns every 50-60 m: keeping 25 m clear of every turn leaves it
+            // without a single site. The departure itself needs the rider aligned on the approach
+            // within about 44 m, so only the turn region itself is excluded there.
+            float before = rolling ? 12 : 25, after = rolling ? 9 : 25;
             foreach (var decision in plan.Decisions)
-                if (decision.turn != 0 && station >= decision.distance - 25 && station <= decision.outgoingStart + 25)
+                if (decision.turn != 0 && station >= decision.distance - before && station <= decision.outgoingStart + after)
                     return -1;
             return station;
         }
@@ -86,7 +90,7 @@ namespace AIT.Riding
             var onRoute = new List<(float station, CityTrafficVehicle vehicle)>();
             foreach (var vehicle in traffic.curbVehicles)
             {
-                float station = RouteStation(plan, vehicle.curbMerge);
+                float station = RouteStation(plan, vehicle.curbMerge, rolling);
                 if (station >= 0 || rolling) onRoute.Add((station, vehicle));
             }
             if (plan != null) onRoute.Sort((a, b) => a.station.CompareTo(b.station));
@@ -179,7 +183,7 @@ namespace AIT.Riding
         {
             int count = 0;
             foreach (var candidate in candidates)
-                if (!candidate.Started && candidate.Mode == Departure.Abrupt && RouteStation(plan, candidate.Site) >= 0) count++;
+                if (!candidate.Started && candidate.Mode == Departure.Abrupt && RouteStation(plan, candidate.Site, rollingTrial) >= 0) count++;
             return count;
         }
 
@@ -189,7 +193,7 @@ namespace AIT.Riding
             scheduledPlan = plan;
             foreach (var candidate in candidates)
             {
-                candidate.RouteMetres = rollingTrial && plan == null ? -1 : RouteStation(plan, candidate.Site);
+                candidate.RouteMetres = rollingTrial && plan == null ? -1 : RouteStation(plan, candidate.Site, rollingTrial);
                 if (!rollingTrial || candidate.Started) continue;
                 EndSignal(candidate);
                 candidate.Approached = candidate.Used = false;

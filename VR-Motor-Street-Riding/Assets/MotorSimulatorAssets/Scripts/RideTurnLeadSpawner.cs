@@ -45,6 +45,9 @@ namespace AIT.Riding
         bool allowBrake, placedThisTurn, rollingIn;
         int turnsConsidered, hiddenSites, blockedSites, unmatchedSites, firstSite, feeds;
         float corridorEnd, approachStart, cruise, preferredGap;
+        // The rider's recent cruising speed, decaying slowly: a rider who has just turned or
+        // pulled away from a light is expected to get back to it, not to stay at this speed.
+        float riderCruise;
         string approachName;
 
         internal RideTurnLeadSpawner(RideTestSession ride, DistrictTrafficFlow traffic, System.Random random, RidePilotCurbMerge curb = null)
@@ -70,8 +73,25 @@ namespace AIT.Riding
             return Vector3.Distance(axle, point);
         }
 
+        // Seconds the rider needs to cover `metres`, pulling away at the configured
+        // acceleration up to their recent cruising speed instead of holding the current one.
+        float RiderArrival(float metres)
+        {
+            float now = ride.Model.speed;
+            float cap = ride.Settings.maximumSpeedKph / 3.6f;
+            float target = Mathf.Clamp(riderCruise, Mathf.Max(now, 4.5f), cap);
+            float acceleration = Mathf.Max(.5f, ride.Settings.acceleration);
+            float pullAway = (target - now) / acceleration;
+            float pullAwayMetres = (now + target) * .5f * pullAway;
+            if (metres <= pullAwayMetres)
+                return (-now + Mathf.Sqrt(now * now + 2 * acceleration * metres)) / acceleration;
+            return pullAway + (metres - pullAwayMetres) / target;
+        }
+
         internal void Step(double elapsed, bool mayPlace, bool needEvents)
         {
+            float step = Mathf.Max(0, (float)(elapsed - currentTime));
+            riderCruise = Mathf.Max(ride.Model.speed, riderCruise - .2f * step);
             currentTime = elapsed;
             var navigation = ride.Navigation;
             if (actor)
@@ -198,7 +218,7 @@ namespace AIT.Riding
                 }
                 var point = line.At(station);
                 var forward = (line.At(station + 1) - point).normalized;
-                float riderArrival = (station - from) / rider.speed;
+                float riderArrival = RiderArrival(station - from);
                 int candidates = 0;
                 foreach (var car in traffic.StudyLeadsAt(point))
                 {

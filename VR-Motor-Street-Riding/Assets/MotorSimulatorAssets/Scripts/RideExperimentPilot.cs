@@ -171,7 +171,7 @@ namespace AIT.Riding
                 eventRandom = new Random(seed);
                 eventGoal = Math.Max(1, (int)Math.Round(LimitSeconds * Mathf.Clamp(session.Settings.mixedEventsPerFiveMinutes, 3, 20) / 300d, MidpointRounding.AwayFromZero));
                 nextMixedEvent = 12 + eventRandom.NextDouble() * 6;
-                session.Emit("mixed_hazard_schedule", FormattableString.Invariant($"{Info};seed={seed};goal={eventGoal};curb_sites={(traffic ? RidePilotCurbMerge.SiteCount(traffic, plan) : 0)};crossing_sites={crossing?.SiteCount ?? 0}"));
+                session.Emit("mixed_hazard_schedule", FormattableString.Invariant($"{Info};seed={seed};goal={eventGoal};curb_sites={(traffic ? RidePilotCurbMerge.SiteCount(traffic, plan, UsesRoute && session.Navigation.Rolling) : 0)};crossing_sites={crossing?.SiteCount ?? 0}"));
             }
         }
 

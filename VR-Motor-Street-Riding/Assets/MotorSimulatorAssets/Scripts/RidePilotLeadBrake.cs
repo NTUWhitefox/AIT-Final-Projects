@@ -154,7 +154,9 @@ namespace AIT.Riding
             bool prepared = turnLead != null;
             bool mayRehearse = prepared && !turnLead.HasCandidate && Presented == 0 && !practiced &&
                 elapsed >= RehearsalAfterSeconds && (!mixedTrial || allowTraffic);
-            float minimumSpeed = mixedTrial ? 5f : prepared ? 2.85f : 3.5f;
+            // A rider in traffic cruises around 5 m/s and spends much of a ride below it; the
+            // brake calibration scales with speed, so a slower following rider still gets an event.
+            float minimumSpeed = mixedTrial ? 3.6f : prepared ? 2.85f : 3.5f;
             bool startingBrake = ride.CurrentInput.brake > (prepared ? PlanarScooterModel.StudyLightBrake + .01f : .15f);
             if (riderSpeed < (mayRehearse ? 1.4f : minimumSpeed)) return SearchResult.RiderSlow;
             if (startingBrake && !mayRehearse) return SearchResult.RiderBraking;
