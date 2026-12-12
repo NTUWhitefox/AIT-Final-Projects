@@ -143,7 +143,7 @@ namespace AIT.Riding
         {
             if (Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame)
             {
-                if (Dormant && IsOpen) { Close(); session.OpenMenu(); }
+                if (Dormant) session.OpenMenu(); // the study build never shows this menu
                 else Open();
             }
             if (IsOpen && !Dormant && Keyboard.current != null) HandleFormalKeys(Keyboard.current);

@@ -9,8 +9,9 @@ namespace AIT.Riding
     // Participant flow of the formal study, run by the on-site helper from the PC keyboard
     // only (the Unity window must have focus): Esc opens the panel (pausing the ride) and
     // closes it again (3 s countdown, then the ride resumes), ↑↓ pick a row, ←→ adjust a
-    // value, Enter confirms. The rider never needs a controller.
-    //   Welcome    → participant number, start the practice ride.
+    // value, Enter confirms. Inside 設定, Esc goes back one page. The rider never needs a
+    // controller, and the helper never sees the developer menu.
+    //   Welcome    → participant number, start the practice ride, 設定.
     //   Practice   → one open-ended rolling-navigation ride with all haptics on and no mixed
     //                events. Eight stages, each with a small task the ride can detect
     //                (✓ on the panel and on a one-line strip at the bottom of the view);
@@ -18,14 +19,16 @@ namespace AIT.Riding
     //                camera rows sit on the same panel: adjust, close, ask, repeat.
     //   Conditions → conditions 1–5 with the count of completed runs; Enter starts a 10 s
     //                countdown, the run ends by itself at the time limit and comes back here.
-    // The developer menu (RideSetupUI) stays dormant in this build; F2 brings it up for
-    // handlebar calibration and F2 returns here.
+    //   設定        → one short page per topic (handlebar, navigation, haptics, view, drive,
+    //                traffic, profiles). The "study" profile is loaded at start-up and is
+    //                where 儲存 writes, so on-site calibration survives a restart.
     public sealed class RideStudyUI : MonoBehaviour
     {
-        enum Page { Welcome, Practice, Conditions, Run, Finished }
+        enum Page { Welcome, Practice, Conditions, Run, Finished, Settings, SetHandlebar, SetNavigation, SetHaptics, SetHapticTest, SetView, SetDrive, SetTraffic, SetProfile }
         const float VrTextPixelsPerUnit = 3;
         const int FormalCountdown = 10, PracticeCountdown = 5, ResumeCountdown = 3;
         const float FastKph = 15, ReverseMetres = 2;
+        const string AutoProfile = "study";
         static readonly (string label, bool phone, bool turn, bool alert)[] Conditions =
         {
             ("1 自由騎行（基準）", false, false, false),
@@ -46,6 +49,7 @@ namespace AIT.Riding
             ("試乘完成", "試乘結束。按 Esc 開面板，選「結束試乘，進入正式實驗」。", "試乘完成，請開面板"),
         };
         static readonly string[] ComfortNames = { "穩定地平線", "車身直立", "減少鏡頭傾斜" };
+        static readonly string[] InputNames = { "VR 控制器", "遊戲手把", "鍵盤", "外接把手（Pico）" };
 
         sealed class Row
         {
@@ -53,6 +57,7 @@ namespace AIT.Riding
             public Action<int> adjust;
             public Action activate;
             public int lines = 1;
+            public bool live;
             public Text view;
             public Image back;
             public bool Selectable => adjust != null || activate != null;
@@ -67,13 +72,14 @@ namespace AIT.Riding
         bool overlayDirty = true;
         readonly List<Row> rows = new();
         int selected;
-        Page page;
+        Page page, returnPage = Page.Welcome;
         string message = "";
         bool anchored, practiced, counted;
         float nextStatus;
         int openedFrame = -1;
         int participant = 1, formalSeconds = 300, condition = -1;
         readonly int[] completed = new int[Conditions.Length];
+        string profileName = AutoProfile;
         // Tutorial stage state.
         int stage;
         bool stageDone, fastSeen;
@@ -89,6 +95,7 @@ namespace AIT.Riding
         float nextHud;
 
         public bool IsOpen { get; private set; }
+        bool InSettings => page >= Page.Settings;
 
         internal void Configure(RideTestSession owner)
         {
@@ -98,7 +105,11 @@ namespace AIT.Riding
             BuildHud();
         }
 
-        void Start() => Open();
+        void Start()
+        {
+            AutoLoadProfile();
+            Open();
+        }
 
         // ---- Panel ----
         void BuildCanvas()
@@ -110,7 +121,7 @@ namespace AIT.Riding
             canvas.worldCamera = session.headCamera;
             canvas.sortingOrder = 55;
             var scaler = root.GetComponent<CanvasScaler>();
-            var size = new Vector2(960, 900);
+            var size = new Vector2(960, 960);
             if (session.Display.Mode == RideDisplayMode.VR)
             {
                 canvas.renderMode = RenderMode.WorldSpace;
@@ -122,16 +133,16 @@ namespace AIT.Riding
             {
                 canvas.renderMode = RenderMode.ScreenSpaceOverlay;
                 scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-                scaler.referenceResolution = new Vector2(1000, 940);
+                scaler.referenceResolution = new Vector2(1000, 1000);
                 scaler.matchWidthOrHeight = 1;
             }
             panel = Rect("Panel", root.transform, Vector2.zero, size);
             panel.gameObject.AddComponent<Image>().color = new Color(.035f, .05f, .07f, .98f);
-            title = Label(panel, "受試者模式", new Vector2(0, 410), new Vector2(900, 56), 36);
-            status = Label(panel, "", new Vector2(0, 352), new Vector2(900, 60), 21);
+            title = Label(panel, "受試者模式", new Vector2(0, 440), new Vector2(900, 56), 36);
+            status = Label(panel, "", new Vector2(0, 384), new Vector2(900, 60), 21);
             status.color = new Color(.8f, .86f, .92f);
-            listRoot = Rect("Rows", panel, new Vector2(0, -20), new Vector2(920, 700));
-            hint = Label(panel, "Esc 開／關面板　↑↓ 選項　←→ 調整　Enter 確認", new Vector2(0, -420), new Vector2(900, 40), 22);
+            listRoot = Rect("Rows", panel, new Vector2(0, -25), new Vector2(920, 760));
+            hint = Label(panel, "", new Vector2(0, -450), new Vector2(900, 40), 22);
             hint.color = new Color(.65f, .72f, .8f);
             root.SetActive(false);
         }
@@ -233,6 +244,7 @@ namespace AIT.Riding
         {
             IsOpen = false;
             countdownEnds = -1;
+            HoldPico(false);
             if (canvas) canvas.gameObject.SetActive(false);
         }
 
@@ -246,7 +258,7 @@ namespace AIT.Riding
             bool escape = keyboard.escapeKey.wasPressedThisFrame;
             if (!IsOpen)
             {
-                if (escape && session.Running && !(session.SetupUI && session.SetupUI.IsOpen)) session.Pause("Study panel");
+                if (escape && session.Running) session.Pause("Study panel");
                 return;
             }
             if (openedFrame == Time.frameCount) return; // the key that opened the panel
@@ -256,7 +268,13 @@ namespace AIT.Riding
                 else UpdateCountdown();
                 return;
             }
-            if (escape) { if (page == Page.Practice || page == Page.Run) Resume(); return; }
+            if (escape)
+            {
+                if (page == Page.Settings) ChangePage(returnPage);
+                else if (InSettings) ChangePage(Page.Settings);
+                else if (page == Page.Practice || page == Page.Run) Resume();
+                return;
+            }
             if (keyboard.upArrowKey.wasPressedThisFrame) Move(-1);
             else if (keyboard.downArrowKey.wasPressedThisFrame) Move(1);
             else if (keyboard.leftArrowKey.wasPressedThisFrame) Adjust(-1);
@@ -291,7 +309,7 @@ namespace AIT.Riding
         void Adjust(int direction)
         {
             if (selected < 0 || selected >= rows.Count || rows[selected].adjust == null) return;
-            try { rows[selected].adjust(direction); }
+            try { rows[selected].adjust(direction); session.Emit("settings", $"study:{page}:{selected}"); }
             catch (Exception e) { message = e.Message; Debug.LogWarning(e.Message); }
             Refresh();
         }
@@ -301,6 +319,23 @@ namespace AIT.Riding
             if (selected < 0 || selected >= rows.Count || rows[selected].activate == null) return;
             try { rows[selected].activate(); }
             catch (Exception e) { message = e.Message; Debug.LogWarning(e.Message); Refresh(); }
+        }
+
+        void ChangePage(Page value)
+        {
+            if (!InSettings && value == Page.Settings) returnPage = page;
+            HoldPico(value == Page.SetHandlebar);
+            page = value;
+            message = "";
+            selected = 0;
+            Rebuild();
+        }
+
+        // Keeps the Pico port open while its page is shown so readings can be checked before
+        // the input source is switched to the handlebar.
+        void HoldPico(bool hold)
+        {
+            var pico = session.input ? session.input.Pico : null; if (pico) pico.setupHold = hold;
         }
 
         // ---- Pages ----
@@ -314,7 +349,9 @@ namespace AIT.Riding
             }
             rows.Clear();
             overlayDirty = true;
-            hint.text = countdownEnds >= 0 ? "Esc 取消倒數" : "Esc 開／關面板　↑↓ 選項　←→ 調整　Enter 確認";
+            hint.text = countdownEnds >= 0 ? "Esc 取消倒數"
+                : InSettings ? "↑↓ 選項　←→ 調整　Enter 確認　Esc 回上一頁"
+                : "Esc 開／關面板　↑↓ 選項　←→ 調整　Enter 確認";
             title.text = countdownEnds >= 0 ? countdownTitle : page switch
             {
                 Page.Welcome => "受試者模式",
@@ -322,6 +359,15 @@ namespace AIT.Riding
                 Page.Conditions => "正式實驗",
                 Page.Run => condition >= 0 ? Conditions[condition].label : "正式實驗",
                 Page.Finished => "本趟結束",
+                Page.Settings => "設定",
+                Page.SetHandlebar => "設定 · 把手",
+                Page.SetNavigation => "設定 · 導航與手機",
+                Page.SetHaptics => "設定 · 震動提示",
+                Page.SetHapticTest => "設定 · 震動測試",
+                Page.SetView => "設定 · 畫面與舒適",
+                Page.SetDrive => "設定 · 速度與操控",
+                Page.SetTraffic => "設定 · 車流與事件",
+                Page.SetProfile => "設定 · 存檔",
                 _ => "受試者模式"
             };
             if (countdownEnds >= 0) { BuildCountdown(); return; }
@@ -333,6 +379,15 @@ namespace AIT.Riding
                 case Page.Conditions: BuildConditions(); break;
                 case Page.Run: BuildRun(); break;
                 case Page.Finished: BuildFinished(); break;
+                case Page.Settings: BuildSettings(); break;
+                case Page.SetHandlebar: BuildHandlebar(); break;
+                case Page.SetNavigation: BuildNavigation(); break;
+                case Page.SetHaptics: BuildHaptics(); break;
+                case Page.SetHapticTest: BuildHapticTest(); break;
+                case Page.SetView: BuildView(); break;
+                case Page.SetDrive: BuildDrive(); break;
+                case Page.SetTraffic: BuildTraffic(); break;
+                case Page.SetProfile: BuildProfile(); break;
             }
             Layout();
             if (selected >= rows.Count || !rows[selected].Selectable)
@@ -348,7 +403,8 @@ namespace AIT.Riding
         {
             AddRow(() => $"受試者編號　　{participant}", adjust: d => participant = Mathf.Clamp(participant + d, 1, 999));
             AddRow(() => "開始試乘", activate: StartPractice);
-            AddRow(() => "跳過試乘，直接進入正式實驗", activate: () => { practiced = true; page = Page.Conditions; Rebuild(); });
+            AddRow(() => "跳過試乘，直接進入正式實驗", activate: () => { practiced = true; ChangePage(Page.Conditions); });
+            AddRow(() => "設定（把手校正、導航、震動、畫面、速度、存檔）", activate: () => ChangePage(Page.Settings));
             AddRow(() => "受試者坐好、戴好頭盔後再開始。開始前請確認下方狀態：把手已連接、頭盔追蹤中。", lines: 2);
         }
 
@@ -375,6 +431,13 @@ namespace AIT.Riding
                     break;
             }
             AddRow(() => "── 舒適度與鏡頭（改完選「繼續騎行」，問受試者感覺）──");
+            ComfortRows();
+            AddRow(() => "設定（其他項目）", activate: () => ChangePage(Page.Settings));
+            AddRow(() => "結束試乘，進入正式實驗", activate: EndPractice);
+        }
+
+        void ComfortRows()
+        {
             var settings = session.Settings;
             AddRow(() => $"眼睛高度　{settings.seatedEyePosition.y:0.00} m", adjust: d => ChangeEye(1, d));
             AddRow(() => $"眼睛前後　{settings.seatedEyePosition.z:0.00} m", adjust: d => ChangeEye(2, d));
@@ -385,9 +448,8 @@ namespace AIT.Riding
             });
             AddRow(() => $"身體傾斜上限　{settings.maximumBodyLeanDegrees:0}°", adjust: d =>
                 settings.maximumBodyLeanDegrees = Mathf.Clamp(settings.maximumBodyLeanDegrees + 3 * d, 0, 30));
-            AddRow(() => $"騎乘時縮小周邊視野　{(settings.vignetteEnabled ? "開" : "關")}", adjust: d => settings.vignetteEnabled = !settings.vignetteEnabled);
+            AddRow(() => $"騎乘時縮小周邊視野　{OnOff(settings.vignetteEnabled)}", adjust: d => settings.vignetteEnabled = !settings.vignetteEnabled);
             AddRow(() => "重新置中（受試者坐正、看正前方時按）", activate: () => { session.Calibrate(); PositionPanel(); message = session.Status; Refresh(); });
-            AddRow(() => "結束試乘，進入正式實驗", activate: EndPractice);
         }
 
         void BuildConditions()
@@ -398,24 +460,24 @@ namespace AIT.Riding
             {
                 int index = i;
                 var c = Conditions[i];
-                string detail = $"{(c.phone ? "手機導航" : "無導航")} · 轉向震動{(c.turn ? "開" : "關")} · 警示{(c.alert ? "開" : "關")}";
+                string detail = $"{(c.phone ? "手機導航" : "無導航")} · 轉向震動{OnOff(c.turn)} · 警示{OnOff(c.alert)}";
                 AddRow(() => $"{c.label}　　已完成 {completed[index]} 次\n<size=19>{detail}</size>", activate: () => LaunchCondition(index), lines: 2);
             }
             AddRow(() => "回到試乘", activate: StartPractice);
+            AddRow(() => "設定", activate: () => ChangePage(Page.Settings));
         }
 
         void BuildRun()
         {
             var pilot = session.Pilot;
-            AddRow(() => $"已騎 {RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}");
+            AddRow(() => $"已騎 {RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}", live: true);
             AddRow(() => "繼續騎行", activate: Resume);
             AddRow(() => "中止本趟，回到條件列表（不計入完成次數）", activate: () =>
             {
                 session.Emit("study_run_abort", FormattableString.Invariant(
                     $"participant={participant};condition={condition + 1};active_s={pilot.ActiveSeconds:F1}"));
                 ClosePilot("operator_end");
-                page = Page.Conditions;
-                Rebuild();
+                ChangePage(Page.Conditions);
             });
         }
 
@@ -424,8 +486,270 @@ namespace AIT.Riding
             var pilot = session.Pilot;
             string label = condition >= 0 ? Conditions[condition].label : "本趟";
             AddRow(() => $"{label}　完成　{pilot.Result}");
-            AddRow(() => "可以先讓受試者休息、填表單。", lines: 1);
-            AddRow(() => "回到條件列表", activate: () => { ClosePilot("run_complete"); page = Page.Conditions; Rebuild(); });
+            AddRow(() => "可以先讓受試者休息、填表單。");
+            AddRow(() => "回到條件列表", activate: () => { ClosePilot("run_complete"); ChangePage(Page.Conditions); });
+        }
+
+        // ---- Settings ----
+        void BuildSettings()
+        {
+            AddRow(() => "返回", activate: () => ChangePage(returnPage));
+            AddRow(() => "把手　序列埠、油門煞車記錄、轉向中心與方向", activate: () => ChangePage(Page.SetHandlebar));
+            AddRow(() => "導航與手機　車頭朝上、手機架左右", activate: () => ChangePage(Page.SetNavigation));
+            AddRow(() => "震動提示　開關、警示門檻、提示距離、後方區域", activate: () => ChangePage(Page.SetHaptics));
+            AddRow(() => "震動測試　逐一試震、全部停止", activate: () => ChangePage(Page.SetHapticTest));
+            AddRow(() => "畫面與舒適　眼睛位置、置中、舒適模式、後照鏡", activate: () => ChangePage(Page.SetView));
+            AddRow(() => "速度與操控　速度上限、加速、煞車、轉角", activate: () => ChangePage(Page.SetDrive));
+            AddRow(() => "車流與事件　事件密度、背景車流", activate: () => ChangePage(Page.SetTraffic));
+            AddRow(() => "存檔　儲存／載入整套設定", activate: () => ChangePage(Page.SetProfile));
+            AddRow(() => $"改完設定請到「存檔」儲存。程式每次啟動會自動載入名為「{AutoProfile}」的設定檔。", lines: 2);
+        }
+
+        void BuildHandlebar()
+        {
+            var settings = session.Settings;
+            var pico = session.input.Pico;
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => pico ? pico.Describe() : "這個場景沒有 Pico 輸入元件。", lines: 2, live: true);
+            AddRow(() => $"輸入來源　{InputNames[(int)settings.inputSource]}", adjust: d =>
+            {
+                int count = InputNames.Length;
+                int next = ((int)settings.inputSource + d + count) % count;
+                if (session.Display.Mode == RideDisplayMode.Desktop && next == 0) next = d > 0 ? 1 : count - 1;
+                settings.inputSource = (RideInputSource)next;
+            });
+            AddRow(() => $"序列埠　COM{settings.externalComPort}", adjust: d => settings.externalComPort = Mathf.Clamp(settings.externalComPort + d, 1, 64));
+            AddRow(() => $"記錄油門放開　目前 {settings.throttleVoltsReleased:0.000} V（放開油門後按 Enter）",
+                activate: () => settings.throttleVoltsReleased = CaptureVolts(true, settings.throttleVoltsFull));
+            AddRow(() => $"記錄油門全開　目前 {settings.throttleVoltsFull:0.000} V（油門催到底時按 Enter）",
+                activate: () => settings.throttleVoltsFull = CaptureVolts(true, settings.throttleVoltsReleased));
+            AddRow(() => $"油門起始死區　{settings.throttleDeadbandVolts:0.000} V",
+                adjust: d => settings.throttleDeadbandVolts = Mathf.Clamp(Mathf.Round(settings.throttleDeadbandVolts * 200 + d) / 200, 0, .2f));
+            AddRow(() => $"記錄煞車放開　目前 {settings.brakeVoltsReleased:0.000} V（放開煞車後按 Enter）",
+                activate: () => settings.brakeVoltsReleased = CaptureVolts(false, settings.brakeVoltsFull));
+            AddRow(() => $"記錄煞車全握　目前 {settings.brakeVoltsFull:0.000} V（煞車握到底時按 Enter）",
+                activate: () => settings.brakeVoltsFull = CaptureVolts(false, settings.brakeVoltsReleased));
+            AddRow(() => $"煞車起始死區　{settings.brakeDeadbandVolts:0.000} V",
+                adjust: d => settings.brakeDeadbandVolts = Mathf.Clamp(Mathf.Round(settings.brakeDeadbandVolts * 200 + d) / 200, 0, .2f));
+            AddRow(() => $"以目前把手位置為中心　目前 {settings.steeringCentreDegrees:0.0}°（把手擺正時按 Enter）", activate: () =>
+            {
+                if (pico == null || !pico.TryGetSmoothed(out _, out _, out float degrees)) throw new InvalidOperationException("尚未收到 Pico 轉向資料。");
+                settings.steeringCentreDegrees = Mathf.Round(degrees * 10) / 10;
+                message = $"已記錄中心 {settings.steeringCentreDegrees:0.0}°";
+                Refresh();
+            });
+            AddRow(() => $"轉向方向　{(settings.steeringInverted ? "反向" : "正常")}", adjust: d => settings.steeringInverted = !settings.steeringInverted);
+            AddRow(() => $"轉向係數（車輪角／把手角）　×{settings.steeringGain:0.00}",
+                adjust: d => settings.steeringGain = Mathf.Clamp(Mathf.Round(settings.steeringGain * 20 + d) / 20, .25f, 3));
+            AddRow(() => $"轉向中心死區　{settings.steeringDeadbandDegrees:0.0}°",
+                adjust: d => settings.steeringDeadbandDegrees = Mathf.Clamp(settings.steeringDeadbandDegrees + d * .5f, 0, 10));
+            AddRow(() => "改完到「存檔」儲存，否則重開程式就會消失。");
+        }
+
+        void BuildNavigation()
+        {
+            var settings = session.Settings;
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => $"車頭朝上（地圖跟著轉）　{OnOff(settings.navigationHeadingUp)}", adjust: d => settings.navigationHeadingUp = !settings.navigationHeadingUp);
+            AddRow(() => $"手機架　{(settings.navigationPhoneSide == RidePhoneSide.Left ? "左側" : "右側")}",
+                adjust: d => settings.navigationPhoneSide = settings.navigationPhoneSide == RidePhoneSide.Left ? RidePhoneSide.Right : RidePhoneSide.Left);
+            AddRow(() => $"自由騎行也顯示手機地圖　{OnOff(settings.phoneInFreeRide)}", adjust: d => settings.phoneInFreeRide = !settings.phoneInFreeRide);
+            AddRow(() => $"轉向震動在路口前　{settings.hapticTurnCueMetres:0} m 發出",
+                adjust: d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150));
+            AddRow(() => "導航條件（2、3、5）會自動顯示手機；自由騎行條件（1、4）不顯示。", lines: 2);
+        }
+
+        void BuildHaptics()
+        {
+            var settings = session.Settings;
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => "三種提示的開關由正式條件自動設定；這裡只決定試乘以外的手動測試狀態。", lines: 2);
+            AddRow(() => $"導航左右轉提示　{OnOff(settings.hapticTurnCues)}", adjust: d => settings.hapticTurnCues = !settings.hapticTurnCues);
+            AddRow(() => $"前方障礙警示　{OnOff(settings.hapticFrontCues)}", adjust: d => settings.hapticFrontCues = !settings.hapticFrontCues);
+            AddRow(() => $"左右後方來車警示　{OnOff(settings.hapticBlindSpotCues)}", adjust: d => settings.hapticBlindSpotCues = !settings.hapticBlindSpotCues);
+            AddRow(() => $"前方警示門檻　預計 {settings.hapticFrontTtcSeconds:0.0} 秒內會撞上就震",
+                adjust: d => settings.hapticFrontTtcSeconds = Mathf.Clamp(Mathf.Round(settings.hapticFrontTtcSeconds * 10 + d) / 10, .8f, 4));
+            AddRow(() => $"轉向提示距離路口　{settings.hapticTurnCueMetres:0} m",
+                adjust: d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150));
+            AddRow(() => $"後方區域 向後　{settings.hapticBlindSpotBehindMetres:0.0} m",
+                adjust: d => settings.hapticBlindSpotBehindMetres = Mathf.Clamp(settings.hapticBlindSpotBehindMetres + d * .5f, 1, 20));
+            AddRow(() => $"後方區域 向前延伸　{settings.hapticBlindSpotAheadMetres:0.0} m",
+                adjust: d => settings.hapticBlindSpotAheadMetres = Mathf.Clamp(settings.hapticBlindSpotAheadMetres + d * .5f, 0, 4));
+            AddRow(() => $"後方區域 側向內緣　{settings.hapticBlindSpotInnerMetres:0.0} m",
+                adjust: d => settings.hapticBlindSpotInnerMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotInnerMetres * 10 + d) / 10, 0,
+                    settings.hapticBlindSpotOuterMetres - .2f));
+            AddRow(() => $"後方區域 側向外緣　{settings.hapticBlindSpotOuterMetres:0.0} m",
+                adjust: d => settings.hapticBlindSpotOuterMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotOuterMetres * 10 + d * 2) / 10,
+                    Mathf.Max(1, settings.hapticBlindSpotInnerMetres + .2f), 6));
+        }
+
+        void BuildHapticTest()
+        {
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => session.Haptics && session.Haptics.PortOpen ? "把手連線中，按 Enter 試震。" : "把手序列埠未開啟：先到「把手」頁檢查序列埠與輸入來源。", live: true);
+            AddRow(() => "試震：左轉", activate: () => Demo(RideHapticCue.TurnLeft));
+            AddRow(() => "試震：右轉", activate: () => Demo(RideHapticCue.TurnRight));
+            AddRow(() => "試震：前方警示", activate: () => Demo(RideHapticCue.FrontObstacle));
+            AddRow(() => "試震：左後方", activate: () => Demo(RideHapticCue.BlindSpotLeft));
+            AddRow(() => "試震：右後方", activate: () => Demo(RideHapticCue.BlindSpotRight));
+            AddRow(() => "全部停止", activate: () => { session.Haptics.StopAll("study_menu"); message = "已送出停止"; Refresh(); });
+        }
+
+        void BuildView()
+        {
+            var settings = session.Settings;
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            ComfortRows();
+            AddRow(() => $"眼睛左右　{settings.seatedEyePosition.x:0.00} m", adjust: d => ChangeEye(0, d));
+            AddRow(() => $"後照鏡反射　{OnOff(settings.mirrorsEnabled)}", adjust: d => settings.mirrorsEnabled = !settings.mirrorsEnabled);
+            AddRow(() => $"引擎聲　{OnOff(settings.engineSoundEnabled)}", adjust: d => settings.engineSoundEnabled = !settings.engineSoundEnabled);
+        }
+
+        void BuildDrive()
+        {
+            var settings = session.Settings;
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => $"騎行速度上限　{settings.maximumSpeedKph:0.#} km/h", adjust: d => settings.maximumSpeedKph = Mathf.Clamp(settings.maximumSpeedKph + d * 5, 1, 120));
+            AddRow(() => $"全油門起步加速　{settings.acceleration:0.0} m/s²",
+                adjust: d => settings.acceleration = Mathf.Clamp(Mathf.Round(settings.acceleration * 10 + d) / 10, .1f, 10));
+            AddRow(() => $"全煞減速　{settings.brakingDeceleration:0.00} m/s²",
+                adjust: d => settings.brakingDeceleration = Mathf.Clamp(settings.brakingDeceleration + d * .25f, .25f, 15));
+            AddRow(() => DriveSummary(settings), lines: 2);
+            AddRow(() => $"低速最大轉角　{settings.lowSpeedSteeringDegrees:0.#}°",
+                adjust: d => settings.lowSpeedSteeringDegrees = Mathf.Clamp(settings.lowSpeedSteeringDegrees + d * 2, 1, 45));
+            AddRow(() => $"低速轉向上限　{settings.lowSpeedYawDegreesPerSecond:0.#}°/s",
+                adjust: d => settings.lowSpeedYawDegreesPerSecond = Mathf.Clamp(settings.lowSpeedYawDegreesPerSecond + d * 5, 1, 180));
+            AddRow(() => $"倒退速度上限　{settings.maximumReverseSpeedKph:0.#} km/h",
+                adjust: d => settings.maximumReverseSpeedKph = Mathf.Clamp(settings.maximumReverseSpeedKph + d * .5f, .5f, 6));
+            AddRow(() => $"轉彎側向加速度上限　{settings.maximumLateralAcceleration:0.00} m/s²",
+                adjust: d => settings.maximumLateralAcceleration = Mathf.Clamp(settings.maximumLateralAcceleration + d * .25f, .5f, 8));
+            AddRow(() => "套用低速操控預設（轉角 38°、轉向 75°/s、倒退 3 km/h）", activate: () =>
+            {
+                settings.lowSpeedSteeringDegrees = 38; settings.lowSpeedYawDegreesPerSecond = 75;
+                settings.steeringTransitionSpeedKph = 25; settings.maximumReverseSpeedKph = 3;
+                message = "已套用低速預設";
+                Refresh();
+            });
+        }
+
+        void BuildTraffic()
+        {
+            var settings = session.Settings;
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => $"混合事件密度　每 5 分鐘 {settings.mixedEventsPerFiveMinutes} 次",
+                adjust: d => settings.mixedEventsPerFiveMinutes = Mathf.Clamp(settings.mixedEventsPerFiveMinutes + d, 3, 20));
+            AddRow(() => $"背景車流　{settings.backgroundTrafficPercent}%",
+                adjust: d => settings.backgroundTrafficPercent = Mathf.Clamp(settings.backgroundTrafficPercent + 10 * d, 30, 100));
+            AddRow(() => "正式條件 1–5 都會排混合事件（前車急煞、臨停駛出、轉角行人、側後超車）；試乘不排。", lines: 2);
+        }
+
+        void BuildProfile()
+        {
+            var names = RideSettingsProfiles.Names();
+            int index = Mathf.Max(0, Array.IndexOf(names, profileName));
+            if (names.Length > 0 && Array.IndexOf(names, profileName) < 0) profileName = names[index];
+            AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
+            AddRow(() => $"目前設定檔　{profileName}" + (names.Length > 1 ? $"　（{index + 1}/{names.Length}）" : ""), adjust: d =>
+            {
+                if (names.Length == 0) return;
+                index = (index + d + names.Length) % names.Length;
+                profileName = names[index];
+            });
+            AddRow(() => $"儲存到「{profileName}」", activate: () =>
+            {
+                RideSettingsProfiles.Save(profileName, session.Settings);
+                message = $"已儲存 {profileName}";
+                session.Emit("settings", $"study_profile_saved={profileName}");
+                Rebuild();
+            });
+            AddRow(() => $"載入「{profileName}」", activate: () =>
+            {
+                if (Array.IndexOf(names, profileName) < 0) throw new InvalidOperationException("這個設定檔還沒儲存過。");
+                LoadProfile(profileName);
+                message = $"已載入 {profileName}";
+                Rebuild();
+            });
+            AddRow(() => $"選回自動載入的「{AutoProfile}」", activate: () => { profileName = AutoProfile; Rebuild(); });
+            AddRow(() => "另存新設定檔", activate: () =>
+            {
+                int n = 1;
+                string fresh;
+                do { fresh = "profile_" + (n++).ToString("000"); } while (Array.IndexOf(names, fresh) >= 0);
+                RideSettingsProfiles.Save(fresh, session.Settings);
+                profileName = fresh;
+                message = $"已儲存 {fresh}";
+                Rebuild();
+            });
+            AddRow(() => $"程式啟動時自動載入「{AutoProfile}」。設定檔資料夾：{RideSettingsProfiles.DirectoryPath}", lines: 2);
+        }
+
+        void AutoLoadProfile()
+        {
+            try
+            {
+                if (Array.IndexOf(RideSettingsProfiles.Names(), AutoProfile) < 0)
+                {
+                    session.Emit("settings", $"study_autoload=none;folder={RideSettingsProfiles.DirectoryPath}");
+                    return;
+                }
+                LoadProfile(AutoProfile);
+                message = $"已自動載入設定檔 {AutoProfile}";
+                session.Emit("settings", $"study_autoload={AutoProfile}");
+            }
+            catch (Exception e)
+            {
+                message = "自動載入設定檔失敗：" + e.Message;
+                Debug.LogWarning(message);
+            }
+        }
+
+        void LoadProfile(string name)
+        {
+            var loaded = RideSettingsProfiles.Load(name);
+            try
+            {
+                // Frame-time recording cannot change mid-session; keep the running value.
+                loaded.recordFrameTimes = session.Settings.recordFrameTimes;
+                session.ApplySettings(loaded);
+            }
+            finally { Destroy(loaded); }
+        }
+
+        float CaptureVolts(bool throttle, float otherEnd)
+        {
+            var pico = session.input.Pico;
+            if (!pico.TryGetSmoothed(out float throttleVolts, out float brakeVolts, out _))
+                throw new InvalidOperationException("尚未收到 Pico 資料，請確認序列埠。");
+            float volts = Mathf.Round((throttle ? throttleVolts : brakeVolts) * 1000) / 1000;
+            if (Mathf.Abs(volts - otherEnd) < .02f)
+                throw new InvalidOperationException("放開與全開（全握）的讀值至少要差 0.02 V。");
+            message = $"已記錄 {(throttle ? "油門" : "煞車")} {volts:0.000} V";
+            session.Emit("settings", $"study_capture_{(throttle ? "throttle" : "brake")}={volts:0.000}");
+            Refresh();
+            return volts;
+        }
+
+        // Full-throttle and full-brake figures from the same model the ride uses.
+        static string DriveSummary(RideTestSettings s)
+        {
+            const float dt = 1f / 90;
+            float cap = s.maximumSpeedKph / 3.6f, speed = 0, t = 0, to30 = float.NaN, toCap = float.NaN;
+            while (t < 60 && float.IsNaN(toCap))
+            {
+                speed = PlanarScooterModel.ForwardSpeed(speed, 1, s, s.maximumSpeedKph, dt);
+                t += dt;
+                if (float.IsNaN(to30) && speed >= 30 / 3.6f) to30 = t;
+                if (speed >= cap * .97f) toCap = t;
+            }
+            float brakeFrom = Mathf.Min(30, s.maximumSpeedKph) / 3.6f, distance = 0;
+            for (speed = brakeFrom; speed > 0;)
+            {
+                speed = PlanarScooterModel.BrakeSpeed(speed, 1, s, dt);
+                distance += speed * dt;
+            }
+            string a30 = float.IsNaN(to30) ? "未達 30 km/h" : $"0→30 km/h {to30:0.0} s";
+            string aCap = float.IsNaN(toCap) ? "60 s 內未達上限" : $"達上限 {toCap:0.0} s";
+            return $"全油門 {a30}，{aCap}\n{brakeFrom * 3.6f:0} km/h 全煞停止距離 {distance:0.0} m（不含反應時間）";
         }
 
         void BuildCountdown()
@@ -437,24 +761,24 @@ namespace AIT.Riding
             UpdateCountdown();
         }
 
-        Row AddRow(Func<string> text, Action<int> adjust = null, Action activate = null, int lines = 1)
+        Row AddRow(Func<string> text, Action<int> adjust = null, Action activate = null, int lines = 1, bool live = false)
         {
-            var row = new Row { text = text, adjust = adjust, activate = activate, lines = lines };
+            var row = new Row { text = text, adjust = adjust, activate = activate, lines = lines, live = live };
             rows.Add(row);
             return row;
         }
 
         void Layout()
         {
-            const float rowHeight = 44, lineHeight = 30, gap = 4;
-            float y = 340;
+            const float rowHeight = 42, lineHeight = 27, gap = 3;
+            float y = 375;
             foreach (var row in rows)
             {
                 float height = rowHeight + (row.lines - 1) * lineHeight;
                 var rect = Rect("Row", listRoot, new Vector2(0, y - height / 2), new Vector2(900, height));
                 row.back = rect.gameObject.AddComponent<Image>();
                 row.back.raycastTarget = false;
-                row.view = Label(rect, "", Vector2.zero, new Vector2(870, height - 4), row.lines > 1 ? 23 : 26);
+                row.view = Label(rect, "", Vector2.zero, new Vector2(870, height - 4), row.lines > 1 ? 22 : 25);
                 row.view.alignment = TextAnchor.MiddleLeft;
                 y -= height + gap;
             }
@@ -480,8 +804,11 @@ namespace AIT.Riding
             if (!status) return;
             bool connected = session.CurrentInput.connected;
             string tracking = session.Display.Mode == RideDisplayMode.VR ? (session.HeadTracked ? "頭盔追蹤中" : "頭盔未追蹤") : "桌面模式";
-            status.text = $"把手（{session.Settings.inputSource}）：{(connected ? "已連接" : "未連接")}　|　{tracking}\n{session.Status}\n{message}";
-            if (page == Page.Run || page == Page.Practice) Refresh();
+            string input = InputNames[Mathf.Clamp((int)session.Settings.inputSource, 0, InputNames.Length - 1)];
+            status.text = $"輸入：{input}　{(connected ? "已連接" : "未連接")}　|　{tracking}\n{session.Status}\n{message}";
+            bool live = page == Page.Run || page == Page.Practice;
+            if (!live) foreach (var row in rows) if (row.live) { live = true; break; }
+            if (live) Refresh();
         }
 
         // ---- Flow ----
@@ -489,16 +816,16 @@ namespace AIT.Riding
         {
             var s = session.Settings;
             s.hapticTurnCues = s.hapticFrontCues = s.hapticBlindSpotCues = true;
-            if (session.Navigation) session.Navigation.Cancel();
-            var pilot = session.Pilot;
             if (!session.Navigation) { message = "這個場景沒有導航資料，無法試乘。"; Rebuild(); return; }
+            session.Navigation.Cancel();
+            var pilot = session.Pilot;
             pilot.ConfigureTutorial();
             pilot.Prepare(true);
             if (!session.Navigation.CanLaunch)
             {
                 pilot.Close("study_no_route");
                 pilot.ClearFormal();
-                if (session.Navigation) session.Navigation.Cancel();
+                session.Navigation.Cancel();
                 message = "找不到可用的導航起點，請再按一次。";
                 Rebuild();
                 return;
@@ -518,9 +845,7 @@ namespace AIT.Riding
             session.Emit("study_practice_end", FormattableString.Invariant(
                 $"participant={participant};stage={stage + 1};active_s={session.Pilot.ActiveSeconds:F1}"));
             ClosePilot("practice_end");
-            page = Page.Conditions;
-            message = "";
-            Rebuild();
+            ChangePage(Page.Conditions);
         }
 
         void LaunchCondition(int index)
@@ -533,11 +858,11 @@ namespace AIT.Riding
             var pilot = session.Pilot;
             pilot.ConfigureFormal(index + 1, formalSeconds);
             pilot.Prepare(c.phone);
-            if (c.phone && !session.Navigation.CanLaunch)
+            if (c.phone && (!session.Navigation || !session.Navigation.CanLaunch))
             {
                 pilot.Close("formal_no_route");
                 pilot.ClearFormal();
-                session.Navigation.Cancel();
+                if (session.Navigation) session.Navigation.Cancel();
                 message = "找不到可用的導航起點，請再按一次。";
                 Rebuild();
                 return;
@@ -582,9 +907,12 @@ namespace AIT.Riding
             finally { Destroy(changed); }
         }
 
+        static string OnOff(bool enabled) => enabled ? "開" : "關";
+
         // ---- Countdown ----
         void BeginCountdown(int seconds, bool navigation, string heading, string note)
         {
+            HoldPico(false);
             countdownEnds = Time.realtimeSinceStartup + seconds;
             countdownNavigation = navigation;
             countdownTitle = heading;

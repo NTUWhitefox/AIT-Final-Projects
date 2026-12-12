@@ -87,7 +87,7 @@ namespace AIT.Riding
             {
                 if (GUILayout.Button("Start")) session.TryStart();
             }
-            if (GUILayout.Button("Ride menu (F2)")) session.SetupUI.Open();
+            if (GUILayout.Button("Ride menu (F2)")) session.OpenMenu();
             GUILayout.Space(8);
             GUILayout.Label($"Pilot discomfort: {rating}/10 (custom rating)");
             rating = Mathf.RoundToInt(GUILayout.HorizontalSlider(rating, 0, 10));
