@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace AIT.Riding
@@ -23,7 +24,14 @@ namespace AIT.Riding
         static readonly float[] HiddenPaces = { 0, -.35f, .35f, -.65f, .65f };
         bool measured, brakeSeen, steerSeen, entered, recovering;
         bool rollingRoute;
+        // Distance-triggered crossing: the walker stands hidden at the corner and steps out when
+        // the rider, at the speed they have right then, is just able to stop short of it.
+        bool waiting, reactive;
+        float laneEntry;
+        double waitSince;
+        int withdrawn;
         int run, screened, occluded, matched, occupied, noRefuge, abandoned, escaped, closePasses;
+        readonly Dictionary<CrossingForecast, int> launchForecasts = new();
 
         internal RidePilotCornerCrossing(RideTestSession ride, DistrictTrafficFlow traffic)
         {
@@ -121,7 +129,7 @@ namespace AIT.Riding
             {
                 float at = ride.Navigation.RouteProgress(ride.Model.position);
                 foreach (var turn in selectedPlan.Decisions)
-                    if (turn.turn != 0 && at >= turn.distance - 4 && at <= turn.outgoingStart + 14) return;
+                    if (turn.turn != 0 && at >= turn.distance - 4 && at <= turn.outgoingStart + 6) return;
             }
             var forward = Quaternion.Euler(0, ride.Model.yaw, 0) * Vector3.forward;
             foreach (var candidate in straightSites.Keys)
@@ -129,29 +137,118 @@ namespace AIT.Riding
                 if (used.Contains(candidate.roadsideGroup)) continue;
                 var delta = candidate.conflict - ride.Model.position;
                 float gap = Vector3.Dot(delta, candidate.approach);
-                if (gap < 7 || gap > 29 || Vector3.Dot(forward, candidate.approach) < .90f ||
+                if (gap < 10 || gap > 55 || Vector3.Dot(forward, candidate.approach) < .85f ||
                     rollingRoute && Mathf.Abs(ride.Model.yawRate) > .15f ||
                     Mathf.Abs(Vector3.Dot(delta, CityRoadNetwork.Right(candidate.approach))) > 2.45f) continue;
                 screened++;
-                if (!FindLaunch(candidate, out float initial, out float candidateSpeed, out var actualPath, out float across))
+                if (!FindWaitingPose(candidate, out float initial, out var actualPath, out float across))
                     continue;
                 site = candidate;
                 path = actualPath;
                 crossingEnd = across;
                 used.Add(candidate.roadsideGroup);
-                speed = targetSpeed = candidateSpeed;
+                speed = targetSpeed = 0;
                 actor.Place(path.At(initial), Facing(initial), 0);
                 actor.gameObject.SetActive(true);
                 station = initial;
+                laneEntry = LaneEntryStation(candidate, path, initial);
+                waiting = true;
+                reactive = false;
+                waitSince = elapsed;
                 onset = blockedAt = revealWait = -1;
                 paceAt = elapsed + .18;
                 forecastAt = elapsed + .23;
                 recoveryAt = elapsed;
                 measured = brakeSeen = steerSeen = entered = recovering = false;
-                Status = $"{site.id} · 轉角後接近";
-                ride.Emit("corner_departure", Fields(elapsed));
+                Status = $"{site.id} · 轉角後等待";
+                ride.Emit("corner_placed", FormattableString.Invariant($"{Fields(elapsed)};gap_m={gap:F1};walk_m={laneEntry - initial:F1}"));
                 return;
             }
+        }
+
+        // The hidden pose nearest the corner with a clear crossing path and a refuge beyond it.
+        bool FindWaitingPose(RideHazardSite candidate, out float initial, out NavigationLine actualPath, out float across)
+        {
+            initial = across = 0;
+            actualPath = null;
+            var route = new NavigationLine(candidate.path);
+            float approachLength = Vector3.Distance(candidate.path[0], candidate.path[1]);
+            int attempts = 0;
+            for (float at = Mathf.Max(0, approachLength - 1.5f); at >= -.01f; at -= .55f)
+            {
+                if (!CanHide(candidate, route.At(at))) continue;
+                occluded++;
+                if (!FindRefuge(candidate, 2.8f, at, out var refuge, out float crossing, out bool hasRefuge))
+                {
+                    if (!hasRefuge) { noRefuge++; return false; }
+                    occupied++;
+                    if (++attempts >= 4) return false;
+                    continue;
+                }
+                var launchPath = new[] { refuge.At(at), refuge.At(at + 2), refuge.At(at + 4) };
+                if (!traffic.HazardEntryClear(actor, launchPath, Vector3.zero, 1.7f, ride.Model.position, candidate.conflict))
+                {
+                    occupied++;
+                    if (++attempts >= 4) return false;
+                    continue;
+                }
+                (initial, actualPath, across) = (at, refuge, crossing);
+                return true;
+            }
+            return false;
+        }
+
+        // Station along the walker's path where it reaches the edge of the rider's lane.
+        static float LaneEntryStation(RideHazardSite candidate, NavigationLine walk, float from)
+        {
+            var right = CityRoadNetwork.Right(candidate.approach);
+            for (float s = from; s <= walk.Length; s += .25f)
+                if (Mathf.Abs(Vector3.Dot(walk.At(s) - candidate.conflict, right)) <= candidate.halfLane + .25f) return s;
+            return walk.Length;
+        }
+
+        // Waiting at the corner: step out when the rider, at this moment's speed, can just stop
+        // short of the lane after a 0.7 s reaction, and pace the walk so it is in the lane when
+        // an unbraked rider would arrive. No guess about what the rider does next is needed.
+        void StepWaiting(double elapsed)
+        {
+            var rider = ride.Model;
+            float v = rider.speed;
+            var delta = site.conflict - rider.position;
+            float gap = Vector3.Dot(delta, site.approach);
+            bool aligned = Vector3.Dot(rider.Forward, site.approach) >= .85f &&
+                Mathf.Abs(Vector3.Dot(delta, CityRoadNetwork.Right(site.approach))) <= 2.6f;
+            if (gap < 3) { Withdraw(elapsed, "rider_passed"); return; }
+            if (!aligned && gap < 16) { Withdraw(elapsed, "rider_off_line"); return; }
+            if (elapsed - waitSince > 14) { Withdraw(elapsed, "wait_expired"); return; }
+            if (!traffic.CornerStepClear(actor, actor.transform.position, actor.transform.position, false))
+            {
+                Withdraw(elapsed, "background_interrupted");
+                return;
+            }
+            if (v < 2.5f) return;
+            float stop = v * PlanarScooterModel.StudyReactionSeconds +
+                v * v / (2 * Mathf.Max(.5f, ride.Settings.brakingDeceleration)) + ContactRadius + 1.0f;
+            if (gap > stop + 2.5f) return;
+            if (gap < stop - .6f) { Withdraw(elapsed, FormattableString.Invariant($"rider_too_fast;gap_m={gap:F1};stop_m={stop:F1};rider_mps={v:F2}")); return; }
+            float walk = Mathf.Max(.5f, laneEntry - station);
+            float arrive = gap / v;
+            float pace = Mathf.Clamp(walk / Mathf.Max(.4f, arrive - .35f), 1.8f, 3.6f);
+            if (!traffic.CornerTrafficClear(path, pace, crossingEnd, station)) { Withdraw(elapsed, "traffic_gap_closed"); return; }
+            waiting = false;
+            reactive = true;
+            speed = targetSpeed = pace;
+            Status = $"{site.id} · 行人起步";
+            ride.Emit("corner_departure", FormattableString.Invariant($"{Fields(elapsed)};gap_m={gap:F1};stop_m={stop:F1};rider_mps={v:F2};pace_mps={pace:F2};walk_m={walk:F1}"));
+        }
+
+        void Withdraw(double elapsed, string reason)
+        {
+            withdrawn++;
+            ride.Emit("corner_cancelled", Fields(elapsed) + $";reason={reason}");
+            actor.gameObject.SetActive(false);
+            waiting = false;
+            site = null;
         }
 
         bool FindLaunch(RideHazardSite candidate, out float initial, out float pace, out NavigationLine actualPath, out float across)
@@ -171,7 +268,9 @@ namespace AIT.Riding
                     float trial = Mathf.Clamp(candidate.speed + adjustment, 2.2f, 3.4f);
                     if (Mathf.Approximately(trial, previousPace)) continue;
                     previousPace = trial;
-                    if (Forecast(candidate, route, trial, at, true, out _) != CrossingForecast.Calibrated) continue;
+                    var launchForecast = Forecast(candidate, route, trial, at, true, out _);
+                    launchForecasts[launchForecast] = launchForecasts.GetValueOrDefault(launchForecast) + 1;
+                    if (launchForecast != CrossingForecast.Calibrated) continue;
                     matched++;
                     if (!FindRefuge(candidate, trial, at, out var refuge, out float crossing, out bool hasRefuge))
                     {
@@ -201,8 +300,9 @@ namespace AIT.Riding
                 if (elapsed >= recoveryAt) SeekRefuge(elapsed);
                 return;
             }
+            if (waiting) { StepWaiting(elapsed); return; }
             bool screened = HiddenByStreet(site, ride.Model.position, actor.transform.position);
-            if (!recovering && onset < 0 && !measured && screened && elapsed >= paceAt)
+            if (!reactive && !recovering && onset < 0 && !measured && screened && elapsed >= paceAt)
             {
                 paceAt = elapsed + .16;
                 foreach (float adjustment in HiddenPaces)
@@ -243,8 +343,10 @@ namespace AIT.Riding
             if (!recovering && visible && onset < 0 && !measured)
             {
                 float contact = -1;
-                var forecast = ride.Model.speed < 2.6f || !InForwardCorridor(ride.Model.position, point)
+                var forecast = reactive ? CrossingForecast.Calibrated :
+                    ride.Model.speed < 2.6f || !InForwardCorridor(ride.Model.position, point)
                     ? CrossingForecast.OutsideApproach : Forecast(site, path, speed, next, false, out contact);
+                if (reactive) contact = Vector3.Dot(site.conflict - ride.Model.position, site.approach) / Mathf.Max(.5f, ride.Model.speed);
                 // A close pass rests on where the rider will be in a second or two; on a rolling route,
                 // where speed and line are still settling after a corner, that guess was wrong by
                 // enough to make it a contact, so there the walker waits at the kerb instead.
@@ -254,7 +356,7 @@ namespace AIT.Riding
                     measured = true;
                     ride.Emit("corner_close_pass", FormattableString.Invariant($"{Fields(elapsed)};predicted_encounter_s={contact:F2}"));
                 }
-                else if (forecast != CrossingForecast.Calibrated || !RevealDistance(ride.Model.position, point))
+                else if (forecast != CrossingForecast.Calibrated || !reactive && !RevealDistance(ride.Model.position, point))
                 {
                     if (screened && forecast is not CrossingForecast.OutsideApproach)
                     {
@@ -500,7 +602,7 @@ namespace AIT.Riding
                 if (stopTravel > lineGap) return CrossingForecast.TooLateToBrake;
             }
             // A rolling route meets the walker just after a corner, where speed is still changing; it asks for more time.
-            if (contact >= 0) return contact >= (rollingRoute ? 1.4f : .9f) && contact <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
+            if (contact >= 0) return contact >= (rollingRoute ? 1.0f : .9f) && contact <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
             if (closePass is >= .85f and <= 2.75f)
             {
                 contact = closePass;
@@ -554,7 +656,7 @@ namespace AIT.Riding
         internal void Finish(double elapsed)
         {
             EndMeasurement(elapsed, "trial_ended");
-            ride.Emit("corner_summary", $"run={run};planned={SiteCount};screened={screened};hidden={occluded};timing={matched};occupied={occupied};no_refuge={noRefuge};presented={Presented};calibrated={Calibrated};close_pass={closePasses};abandoned={abandoned};escaped={escaped}");
+            ride.Emit("corner_summary", $"run={run};planned={SiteCount};screened={screened};hidden={occluded};timing={matched};occupied={occupied};no_refuge={noRefuge};presented={Presented};calibrated={Calibrated};close_pass={closePasses};abandoned={abandoned};withdrawn={withdrawn};escaped={escaped};launch_forecasts={string.Join(",", launchForecasts.Select(pair => $"{pair.Key}={pair.Value}"))}");
             actor.gameObject.SetActive(false);
             site = null;
         }

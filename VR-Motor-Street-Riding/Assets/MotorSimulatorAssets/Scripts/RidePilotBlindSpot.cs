@@ -231,8 +231,8 @@ namespace AIT.Riding
         }
 
         const float MinimumRearGap = 9f;
-        const float MinimumMirrorSeconds = 2f;
-        const float MinimumApproachSeconds = 2.5f;
+        const float MinimumMirrorSeconds = 1.3f;
+        const float MinimumApproachSeconds = 1.2f;
         static readonly float[] RearGaps = { 10f, 12f, 14f };
         // Wider lines first: a rider preparing to turn drifts toward that side.
         static readonly float[] PassingOffsets = { 2.25f, 2.8f, 1.7f, 1.35f, 1.12f };
@@ -403,8 +403,8 @@ namespace AIT.Riding
                 float t = Mathf.Lerp(MinimumApproachSeconds, latest, ((first + choice) % timeChoices) / (timeChoices - 1f));
                 // A rider takes the inside of a turn about two seconds before the junction, onto
                 // the passing line; the pass must be done before that, so the actor arrives early.
-                float arrive = t - (prediction.kind == Maneuver.Turn ? 2.5f : 0);
-                if (arrive < 1.6f) { why = "ig_arrive_early"; continue; }
+                float arrive = t - (prediction.kind == Maneuver.Turn ? .8f : 0);
+                if (arrive < .9f) { why = "ig_arrive_early"; continue; }
                 // Riders commonly take the inside of a turn before the lane-centre
                 // navigation line bends. Time the approach slightly earlier for turns.
                 var player = PlayerAt(prediction, speed, offset, arrive + (prediction.kind == Maneuver.Turn ? .24f : 0));

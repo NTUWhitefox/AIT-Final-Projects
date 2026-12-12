@@ -9,7 +9,7 @@ namespace AIT.Riding
         enum Departure { Parked, Normal, Abrupt }
         const float ForecastTime = 4.6f;
         const float VisibleShift = .25f;
-        const float MinContactTime = 1.6f;
+        const float MinContactTime = 1.2f;
         const float MaxContactTime = 3.15f;
         const float MaxVisibleContactTime = 3.45f;
         static readonly (float acceleration, float cap)[] MixedDepartureProfiles =

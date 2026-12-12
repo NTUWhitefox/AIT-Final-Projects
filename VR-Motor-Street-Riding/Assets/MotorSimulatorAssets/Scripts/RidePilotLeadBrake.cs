@@ -192,7 +192,8 @@ namespace AIT.Riding
                 float halfWidth = ApproachWidth(box) + (prepared ? .2f : 0);
                 if (gap <= 0 || gap > farthest + 8 || Mathf.Abs(Vector3.Dot(separation, laneSide)) > halfWidth ||
                     Mathf.Abs(Vector3.Dot(separation - forward * Mathf.Min(4, gap), laneSide)) > halfWidth + .2f) continue;
-                float leadMinimumSpeed = staged ? 4f : prepared ? Mathf.Max(4.5f, riderSpeed - 1.5f) : 3.2f;
+                bool dart = staged && turnLead.IsDart(vehicle);
+                float leadMinimumSpeed = staged ? dart ? 1.5f : 4f : prepared ? Mathf.Max(4.5f, riderSpeed - 1.5f) : 3.2f;
                 if (vehicle.Speed < (mayRehearse && !mixedTrial ? 1.45f : leadMinimumSpeed))
                 {
                     result = Later(result, SearchResult.LeadSpeed);
@@ -200,7 +201,7 @@ namespace AIT.Riding
                 }
                 float target = prepared ? .90f : RollingSpeed(vehicle.Speed);
                 var (hardGap, lightGap) = SimulateBrakeWindow(vehicle, target);
-                if (mixedTrial && gap / Mathf.Max(.1f, riderSpeed - vehicle.Speed) < 1.2f) continue;
+                if (mixedTrial && !dart && gap / Mathf.Max(.1f, riderSpeed - vehicle.Speed) < 1.2f) continue;
                 if (SeparatedByStopLine(rider, rear) || staged && !turnLead.RiderSharesApproach(rider, rear))
                 {
                     result = Later(result, SearchResult.Junction);
@@ -218,6 +219,9 @@ namespace AIT.Riding
                 // a fed-in lead is placed at its gap on purpose.
                 bool plausibleHeadway = staged || gap >= Mathf.Max(5.5f, riderSpeed * .9f);
                 bool inWindow = mayCalibrate && plausibleHeadway && gap >= hardGap && gap <= Mathf.Min(farthest, lightGap);
+                // A dart is the hazard the moment it is in the rider's lane: it brakes to its
+                // crawl at once, whatever the gap, and the rider's response is what is measured.
+                if (dart && !startingBrake && gap <= Mathf.Max(lightGap, riderSpeed * 2.8f)) inWindow = true;
                 // Give the rider one practice exposure if safe following has prevented a measured conflict.
                 bool rehearsal = mayRehearse && gap <= Mathf.Clamp(riderSpeed * 2.35f, 7, 13);
                 if (!inWindow && rehearsal)
@@ -236,12 +240,12 @@ namespace AIT.Riding
                 if (candidate && (chosenInWindow && !inWindow || chosenInWindow == inWindow && candidateScore >= score)) continue;
                 // Practice can include braking while approaching a junction. Active junction
                 // movements are left to the normal traffic controller.
-                if (inWindow ? !vehicle.ClearStraightAhead() : !vehicle.CanStage)
+                if (!dart && (inWindow ? !vehicle.ClearStraightAhead() : !vehicle.CanStage))
                 {
                     result = Later(result, SearchResult.Junction);
                     continue;
                 }
-                if (traffic.FreeDistance(vehicle) < Mathf.Clamp(vehicle.Speed * 1.05f, inWindow ? 4.5f : 2.5f, 8))
+                if (!dart && traffic.FreeDistance(vehicle) < Mathf.Clamp(vehicle.Speed * 1.05f, inWindow ? 4.5f : 2.5f, 8))
                 {
                     result = Later(result, SearchResult.TrafficAhead);
                     continue;
