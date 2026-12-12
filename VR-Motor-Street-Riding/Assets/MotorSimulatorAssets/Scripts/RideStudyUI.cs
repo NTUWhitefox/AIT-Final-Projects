@@ -74,7 +74,7 @@ namespace AIT.Riding
         int selected;
         Page page, returnPage = Page.Welcome;
         string message = "";
-        bool anchored, practiced, counted;
+        bool anchored, counted;
         float nextStatus;
         int openedFrame = -1;
         int participant = 1, formalSeconds = 300, condition = -1;
@@ -231,7 +231,7 @@ namespace AIT.Riding
                 }
             }
             else if (pilot.Engaged) page = Page.Run;
-            else page = practiced ? Page.Conditions : Page.Welcome;
+            else page = Page.Welcome;
             IsOpen = true;
             openedFrame = Time.frameCount;
             anchored = false;
@@ -402,8 +402,8 @@ namespace AIT.Riding
         void BuildWelcome()
         {
             AddRow(() => $"受試者編號　　{participant}", adjust: d => participant = Mathf.Clamp(participant + d, 1, 999));
-            AddRow(() => "開始試乘", activate: StartPractice);
-            AddRow(() => "跳過試乘，直接進入正式實驗", activate: () => { practiced = true; ChangePage(Page.Conditions); });
+            AddRow(() => "試乘（熟悉操作與提示，無時間限制）", activate: StartPractice);
+            AddRow(() => "正式實驗（條件 1–5）", activate: () => ChangePage(Page.Conditions));
             AddRow(() => "設定（把手校正、導航、震動、畫面、速度、存檔）", activate: () => ChangePage(Page.Settings));
             AddRow(() => "受試者坐好、戴好頭盔後再開始。開始前請確認下方狀態：把手已連接、頭盔追蹤中。", lines: 2);
         }
@@ -413,7 +413,7 @@ namespace AIT.Riding
             var s = Stages[stage];
             AddRow(() => $"關卡 {stage + 1}／{Stages.Length}　{s.name}" + (stageDone ? "　✓ 已完成" : ""));
             AddRow(() => s.task, lines: 2);
-            AddRow(() => "繼續騎行", activate: Resume);
+            AddRow(() => session.Pilot.Active ? "繼續騎行" : "開始騎行", activate: Resume);
             if (stage < Stages.Length - 1) AddRow(() => "下一關", activate: () => { SetStage(stage + 1); Rebuild(); });
             if (stage > 0) AddRow(() => "上一關", activate: () => { SetStage(stage - 1); Rebuild(); });
             switch (stage)
@@ -463,7 +463,7 @@ namespace AIT.Riding
                 string detail = $"{(c.phone ? "手機導航" : "無導航")} · 轉向震動{OnOff(c.turn)} · 警示{OnOff(c.alert)}";
                 AddRow(() => $"{c.label}　　已完成 {completed[index]} 次\n<size=19>{detail}</size>", activate: () => LaunchCondition(index), lines: 2);
             }
-            AddRow(() => "回到試乘", activate: StartPractice);
+            AddRow(() => "返回主選單", activate: () => ChangePage(Page.Welcome));
             AddRow(() => "設定", activate: () => ChangePage(Page.Settings));
         }
 
@@ -471,7 +471,7 @@ namespace AIT.Riding
         {
             var pilot = session.Pilot;
             AddRow(() => $"已騎 {RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}", live: true);
-            AddRow(() => "繼續騎行", activate: Resume);
+            AddRow(() => session.Pilot.Active ? "繼續騎行" : "開始騎行", activate: Resume);
             AddRow(() => "中止本趟，回到條件列表（不計入完成次數）", activate: () =>
             {
                 session.Emit("study_run_abort", FormattableString.Invariant(
@@ -830,14 +830,13 @@ namespace AIT.Riding
                 Rebuild();
                 return;
             }
-            practiced = true;
             condition = -1;
             counted = false;
             message = "";
             SetStage(0);
             session.Emit("study_practice_start", $"participant={participant}");
-            page = Page.Practice;
-            BeginCountdown(PracticeCountdown, true, "試乘", "請雙手握住把手，放開油門。\n倒數結束後自動開始。");
+            // Shown paused first: the helper can set eye height and comfort, then 開始騎行.
+            ChangePage(Page.Practice);
         }
 
         void EndPractice()
@@ -845,7 +844,7 @@ namespace AIT.Riding
             session.Emit("study_practice_end", FormattableString.Invariant(
                 $"participant={participant};stage={stage + 1};active_s={session.Pilot.ActiveSeconds:F1}"));
             ClosePilot("practice_end");
-            ChangePage(Page.Conditions);
+            ChangePage(Page.Welcome);
         }
 
         void LaunchCondition(int index)
@@ -876,7 +875,16 @@ namespace AIT.Riding
             BeginCountdown(FormalCountdown, c.phone, c.label, "請雙手握住把手，放開油門。\n倒數結束後自動開始。");
         }
 
-        void Resume() => BeginCountdown(ResumeCountdown, false, "繼續騎行", "請雙手握住把手，放開油門。\n倒數結束後自動繼續。");
+        // Starts a prepared run, or resumes a paused one, after a countdown.
+        void Resume()
+        {
+            var pilot = session.Pilot;
+            if (!pilot.Engaged) return;
+            if (pilot.Active) BeginCountdown(ResumeCountdown, false, "繼續騎行", "請雙手握住把手，放開油門。\n倒數結束後自動繼續。");
+            else BeginCountdown(pilot.Tutorial ? PracticeCountdown : FormalCountdown, pilot.UsesRoute,
+                pilot.Tutorial ? "試乘" : condition >= 0 ? Conditions[condition].label : "開始",
+                "請雙手握住把手，放開油門。\n倒數結束後自動開始。");
+        }
 
         void ClosePilot(string reason)
         {
@@ -943,15 +951,7 @@ namespace AIT.Riding
         {
             countdownEnds = -1;
             session.Emit("study_countdown_cancelled", $"page={page}");
-            var pilot = session.Pilot;
-            if (!pilot.Active)
-            {
-                // Never started: drop the prepared run so the list does not show a ghost run.
-                ClosePilot("countdown_cancelled");
-                page = page == Page.Practice ? Page.Welcome : Page.Conditions;
-                if (page == Page.Welcome) practiced = false;
-            }
-            Rebuild();
+            Rebuild(); // the prepared run stays; 開始騎行 starts it, 中止 or 結束試乘 drops it
         }
 
         // ---- Tutorial stages ----
