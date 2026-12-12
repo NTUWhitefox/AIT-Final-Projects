@@ -27,7 +27,7 @@ namespace AIT.Riding
         enum Page { Welcome, Practice, Conditions, Run, Finished, Settings, SetHandlebar, SetNavigation, SetHaptics, SetHapticTest, SetView, SetDrive, SetTraffic, SetProfile }
         const float VrTextPixelsPerUnit = 3;
         const int FormalCountdown = 10, PracticeCountdown = 5, ResumeCountdown = 3;
-        const float FastKph = 15, ReverseMetres = 2;
+        const float FastKph = 15, ReverseMetres = 2, ForcedFallbackSeconds = 30;
         const string AutoProfile = "study";
         static readonly (string label, bool phone, bool turn, bool alert)[] Conditions =
         {
@@ -44,7 +44,7 @@ namespace AIT.Riding
             ("倒退", "按住倒退鍵，往後退 2 公尺。", "倒退 2 m"),
             ("手機導航", "照手機畫面的指示騎，完成一個轉彎。", "照手機完成一個轉彎"),
             ("轉向震動", "轉彎前把手會震：左轉左邊震、右轉右邊震。完成一次有震動的轉彎。", "震動後完成轉彎"),
-            ("前方警示", "在車流裡跟著前面的車騎一段。快撞上前車時，把手會震動提醒。", "跟著前車騎"),
+            ("前方警示", "在車流裡正常騎。快撞上前面的車時，把手會震動提醒。", "正常騎，留意前車"),
             ("側後警示", "正常騎一段，記得用後照鏡看後方。有車從側後方貼近時，那一側的把手會震動提醒。", "正常騎，留意後照鏡"),
             ("試乘完成", "試乘結束。按 Esc 開面板，選「結束試乘，進入正式實驗」。", "試乘完成，請開面板"),
         };
@@ -88,7 +88,8 @@ namespace AIT.Riding
         int stage;
         bool stageDone, fastSeen;
         float reversed;
-        int turnsBase, cuesBase;
+        int turnsBase, cuesBase, frontBase, blindBase;
+        float stageRideSeconds; // riding time in the current stage, for the silent fallback
         RideStudyForcedEvents forced;
         // Countdown before any (re)start: the rider grips the handlebar, then the session
         // starts by itself; retries twice a second while the throttle is held or blocks load.
@@ -1162,22 +1163,26 @@ namespace AIT.Riding
             reversed = 0;
             turnsBase = session.Navigation ? session.Navigation.TurnsTaken : 0;
             cuesBase = TurnCues;
+            frontBase = FrontCues;
+            blindBase = BlindCues;
+            stageRideSeconds = 0;
             var pilot = session.Pilot;
             forced.Cancel("stage_change");
-            if (stage == 5) forced.BeginLead();
-            else if (stage == 6) forced.BeginOvertake();
             session.Emit("study_stage", FormattableString.Invariant(
                 $"participant={participant};stage={stage + 1};name={Stages[stage].name};active_s={pilot.ActiveSeconds:F1}"));
         }
 
         int TurnCues => session.Haptics ? session.Haptics.Sent(RideHapticCue.TurnLeft) + session.Haptics.Sent(RideHapticCue.TurnRight) : 0;
+        int FrontCues => session.Haptics ? session.Haptics.Sent(RideHapticCue.FrontObstacle) : 0;
+        int BlindCues => session.Haptics ? session.Haptics.Sent(RideHapticCue.BlindSpotLeft) + session.Haptics.Sent(RideHapticCue.BlindSpotRight) : 0;
 
         void UpdateStage()
         {
             var pilot = session.Pilot;
             if (!pilot.Engaged || !pilot.Tutorial) return;
-            if (stage == 5 || stage == 6) forced.Step(Time.deltaTime);
+            if (stage == 6) forced.Step(Time.deltaTime);
             if (stageDone) return;
+            if (session.Model.speed > 1f) stageRideSeconds += Time.deltaTime;
             float speed = session.Model.speed, fast = FastKph / 3.6f;
             bool done = false;
             switch (stage)
@@ -1193,7 +1198,12 @@ namespace AIT.Riding
                     break;
                 case 3: done = session.Navigation && session.Navigation.TurnsTaken > turnsBase; break;
                 case 4: done = TurnCues > cuesBase && session.Navigation && session.Navigation.TurnsTaken > turnsBase; break;
-                case 5: case 6: done = forced.Presented; break;
+                case 5: done = FrontCues > frontBase; break; // traffic gives this one by itself
+                case 6:
+                    done = BlindCues > blindBase || forced.Presented;
+                    // Nobody passed the rider for a while: quietly send one scooter past.
+                    if (!done && !forced.Active && stageRideSeconds >= ForcedFallbackSeconds) forced.BeginOvertake();
+                    break;
             }
             if (!done) return;
             stageDone = true;
@@ -1234,7 +1244,8 @@ namespace AIT.Riding
             {
                 var s = Stages[stage];
                 text = $"操作者資訊（受試者看不到）　關卡 {stage + 1} {s.name}{(stageDone ? " ✓" : "")}　速度 {session.Model.speed * 3.6f:0} km/h";
-                if ((stage == 5 || stage == 6) && forced.Status.Length > 0) text += "　|　" + forced.Status;
+                if (stage == 5) text += $"　前方警示 {FrontCues - frontBase} 次";
+                else if (stage == 6) text += $"　側後警示 {BlindCues - blindBase} 次" + (forced.Status.Length > 0 ? "　|　" + forced.Status : "");
             }
             else if (pilot.Engaged && condition >= 0)
                 text = $"操作者資訊（受試者看不到）　{Conditions[condition].label}　{RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}　事件 {pilot.Presented}　速度 {session.Model.speed * 3.6f:0} km/h";

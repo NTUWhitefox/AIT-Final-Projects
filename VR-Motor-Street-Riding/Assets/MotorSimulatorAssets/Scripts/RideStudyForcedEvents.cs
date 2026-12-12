@@ -3,18 +3,16 @@ using UnityEngine;
 
 namespace AIT.Riding
 {
-    // Forced encounters for the practice ride: a lead car that brakes hard right in front of
-    // the rider, and a scooter that overtakes close on one side. Unlike the study modules they
-    // neither wait for a suitable road nor hide their entry: the actor is placed at once (the
-    // panel covers the view while the stage is chosen) and the helper can show each warning
-    // on demand. Nothing here is used in the formal conditions.
+    // Fallback encounter for the practice ride: a scooter that overtakes close on one side,
+    // used only when ordinary traffic has not passed the rider for a while during the rear-side
+    // warning stage (front warnings come from traffic by themselves). Unlike the study modules
+    // it neither waits for a suitable road nor hides its entry, and it retries silently until
+    // the pass has happened. Nothing here is used in the formal conditions.
     internal sealed class RideStudyForcedEvents
     {
-        enum Kind { None, Lead, Overtake }
-        enum Phase { Placing, Approach, Braking, Passing, Done }
-        const float LeadBrakeSeconds = 3.5f, GiveUpSeconds = 45;
-        static readonly float[] LeadGaps = { 16, 20, 12, 25 };
-        static readonly float[] LateralTries = { 0, .8f, -.8f, 1.6f, -1.6f };
+        enum Kind { None, Overtake }
+        enum Phase { Placing, Approach, Passing, Done }
+        const float GiveUpSeconds = 45;
         static readonly float[] RearGaps = { 10, 13, 8 };
         static readonly float[] PassHolds = { 70, 55, 45 };
 
@@ -23,7 +21,7 @@ namespace AIT.Riding
         Kind kind;
         Phase phase = Phase.Done;
         CityTrafficVehicle actor;
-        float timer, nextTry, closeSince = -1, fastSince = -1;
+        float timer, nextTry, fastSince = -1;
         int side;
 
         internal string Status { get; private set; } = "";
@@ -36,7 +34,6 @@ namespace AIT.Riding
             this.traffic = traffic;
         }
 
-        internal void BeginLead() => Begin(Kind.Lead);
         internal void BeginOvertake() => Begin(Kind.Overtake);
 
         void Begin(Kind value)
@@ -63,9 +60,7 @@ namespace AIT.Riding
         {
             if (actor)
             {
-                actor.ClearStudyBrake();
-                if (kind == Kind.Overtake) actor.EndStudyOvertake();
-                else actor.ClearStudyCruise();
+                actor.EndStudyOvertake();
             }
             actor = null;
         }
@@ -73,95 +68,7 @@ namespace AIT.Riding
         internal void Step(float dt)
         {
             if (!Active || !traffic) return;
-            if (kind == Kind.Lead) StepLead(dt);
-            else StepOvertake(dt);
-        }
-
-        // ---- Lead car that brakes hard ----
-        void StepLead(float dt)
-        {
-            var rider = ride.Model;
-            switch (phase)
-            {
-                case Phase.Placing:
-                    if (Time.time < nextTry) return;
-                    nextTry = Time.time + .7f;
-                    if (TryPlaceLead()) { phase = Phase.Approach; timer = 0; closeSince = -1; }
-                    else Status = "等待可放前車的路段（受試者照常騎即可）";
-                    return;
-                case Phase.Approach:
-                {
-                    if (!actor || !actor.isActiveAndEnabled) { actor = null; phase = Phase.Placing; return; }
-                    var offset = actor.transform.position - rider.position;
-                    float gap = Vector3.Dot(offset, rider.Forward);
-                    float lateral = Vector3.Dot(offset, CityRoadNetwork.Right(rider.Forward));
-                    bool aligned = Vector3.Dot(actor.transform.forward, rider.Forward) > .85f;
-                    timer += dt;
-                    if (gap < -3 || timer > GiveUpSeconds)
-                    {
-                        ReleaseActor();
-                        phase = Phase.Placing;
-                        nextTry = Time.time + 1;
-                        return;
-                    }
-                    // Holds a few metres ahead: slower than the rider while far so they always close in,
-                    // a touch faster once near so it is not overtaken before it brakes.
-                    float cruise = gap > 12 ? Mathf.Max(2f, rider.speed - 1.5f) : Mathf.Clamp(rider.speed + .8f, 3f, 12f);
-                    actor.SetStudyCruise(cruise);
-                    bool close = aligned && gap > 2.5f && gap < 14 && Mathf.Abs(lateral) < 1.8f && rider.speed >= 2.5f;
-                    if (close) { if (closeSince < 0) closeSince = Time.time; }
-                    else closeSince = -1;
-                    Status = $"前車在前方 {Mathf.Max(0, gap):0} m，等受試者跟到 14 m 內、9 km/h 以上就急煞";
-                    if (close && Time.time - closeSince >= 1f)
-                    {
-                        actor.ApplyStudyBrake(0);
-                        phase = Phase.Braking;
-                        timer = 0;
-                        Presented = true;
-                        Status = "前車急煞！";
-                        ride.Emit("study_forced_lead_brake", FormattableString.Invariant(
-                            $"gap_m={gap:F1};rider_mps={rider.speed:F2};lead_mps={actor.Speed:F2}"));
-                    }
-                    return;
-                }
-                case Phase.Braking:
-                    timer += dt;
-                    if (timer >= LeadBrakeSeconds || !actor)
-                    {
-                        ReleaseActor();
-                        phase = Phase.Done;
-                        Status = "前車急煞已出現";
-                    }
-                    return;
-            }
-        }
-
-        bool TryPlaceLead()
-        {
-            var rider = ride.Model;
-            var right = CityRoadNetwork.Right(rider.Forward);
-            for (int pass = 0; pass < 2; pass++) // cars first, then any vehicle
-                foreach (float gap in LeadGaps)
-                foreach (float lateral in LateralTries)
-                {
-                    var point = rider.position + rider.Forward * gap + right * lateral;
-                    if (!ride.roadNetwork.IsDrivable(point, .6f)) continue;
-                    foreach (var car in traffic.StudyLeadsAt(point))
-                    {
-                        if (!car || (pass == 0 && car.wheelbase < 1.9f) || !(car.CanStage || car.CanStageParked) || car.HasStudyCruise) continue;
-                        if (car.gameObject.activeSelf && (car.transform.position - rider.position).sqrMagnitude < 30 * 30) continue;
-                        if (!car.FindStudyProgress(point, rider.Forward, out float progress)) continue;
-                        float speed = Mathf.Max(2.5f, rider.speed);
-                        if (!traffic.StudySpawnClear(car, progress, speed)) continue;
-                        if (!car.gameObject.activeSelf) { car.gameObject.SetActive(true); Physics.SyncTransforms(); }
-                        car.StageForStudy(progress, speed);
-                        Physics.SyncTransforms();
-                        actor = car;
-                        ride.Emit("study_forced_lead_placed", FormattableString.Invariant($"vehicle={car.name};gap_m={gap:F1};lateral_m={lateral:F1}"));
-                        return true;
-                    }
-                }
-            return false;
+            StepOvertake(dt);
         }
 
         // ---- Scooter that overtakes close on one side ----
