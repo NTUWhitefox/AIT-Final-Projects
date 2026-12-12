@@ -192,7 +192,7 @@ namespace AIT.Riding
                 float halfWidth = ApproachWidth(box) + (prepared ? .2f : 0);
                 if (gap <= 0 || gap > farthest + 8 || Mathf.Abs(Vector3.Dot(separation, laneSide)) > halfWidth ||
                     Mathf.Abs(Vector3.Dot(separation - forward * Mathf.Min(4, gap), laneSide)) > halfWidth + .2f) continue;
-                float leadMinimumSpeed = staged ? 4f : prepared ? Mathf.Max(4.5f, riderSpeed - 1.5f) : 3.2f;
+                float leadMinimumSpeed = staged ? turnLead.IsDart(vehicle) ? 3.2f : 4f : prepared ? Mathf.Max(4.5f, riderSpeed - 1.5f) : 3.2f;
                 if (vehicle.Speed < (mayRehearse && !mixedTrial ? 1.45f : leadMinimumSpeed))
                 {
                     result = Later(result, SearchResult.LeadSpeed);

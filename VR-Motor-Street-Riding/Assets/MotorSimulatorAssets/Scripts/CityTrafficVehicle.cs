@@ -226,6 +226,9 @@ namespace AIT.Riding
             var rotation = Quaternion.Euler(0, yaw, 0);
             transform.SetPositionAndRotation(rear - rotation * Vector3.forward * rearAxleZ, rotation);
         }
+        // Whether the junction the vehicle passes just before `progress` has traffic signals.
+        internal bool StudySignalledAt(float progress) => NextTurn(progress, out _, out _)?.junction?.signalControlled == true;
+
         CityTrafficTurn NextTurn(float progress, out float lap, out int index)
         {
             float currentLap = Mathf.Floor(progress / Length) * Length;
