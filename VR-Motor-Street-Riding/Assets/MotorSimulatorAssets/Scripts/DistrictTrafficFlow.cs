@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace AIT.Riding
@@ -22,6 +23,8 @@ namespace AIT.Riding
         CityTrafficVehicle[] allVehicles;
         readonly List<float> openingGaps = new();
         readonly List<Footprint> obstacles = new();
+        // What the last ClearDistance sweep ran into, for the stall diagnostic.
+        internal string LastBlocker { get; private set; } = "none";
         readonly List<Footprint> nearby = new();
         readonly Dictionary<(CityTrafficTurn entering, CityTrafficTurn clearing), (float entry, float exit)> conflictStations = new();
         readonly Dictionary<CityTrafficTurn, (float station, Footprint box)[]> reservationPaths = new();
@@ -36,6 +39,26 @@ namespace AIT.Riding
 
         static readonly Unity.Profiling.ProfilerMarker CollectMarker = new("Traffic.CollectObstacles"),
             SweepMarker = new("Traffic.ClearDistance");
+
+        // Keeps `percent` of the background fleet in play. The choice is a fixed permutation, so a
+        // given percentage always parks the same vehicles and rides stay comparable. Curb vehicles
+        // are event props and always stay.
+        internal void ApplyBackgroundTraffic(int percent)
+        {
+            var order = Enumerable.Range(0, vehicles.Length).ToArray();
+            var random = new System.Random(20261212);
+            for (int i = order.Length - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+            int keep = Mathf.RoundToInt(vehicles.Length * Mathf.Clamp(percent, 30, 100) / 100f);
+            for (int rank = 0; rank < order.Length; rank++)
+            {
+                var vehicle = vehicles[order[rank]];
+                if (vehicle && vehicle.gameObject.activeSelf != rank < keep) vehicle.gameObject.SetActive(rank < keep);
+            }
+        }
 
         internal float FreeDistance(CityTrafficVehicle vehicle)
         {
@@ -185,6 +208,7 @@ namespace AIT.Riding
         {
             using var marker = SweepMarker.Auto();
             blocker = null;
+            LastBlocker = "none";
             if (obstacles.Count == 0) return length;
             var body = bodies[vehicle];
             vehicle.Sample(start, out var origin, out _, out _);
@@ -237,8 +261,20 @@ namespace AIT.Riding
                         }
                         if (!float.IsNaN(openingGaps[k])) continue;
                     }
+                    else if (obstacle.vehicle && (i == 0 || !float.IsNaN(openingGaps[k])))
+                    {
+                        // Two vehicles already inside each other's margin (a scooter that merged back onto
+                        // a slowed lead, or a car nosed up to the one ahead) would otherwise block each
+                        // other for good. The one that moves apart may go while the gap does not shrink.
+                        var car = SampleFootprint(vehicle, body, start + distance, 0);
+                        float gap = car.Gap(obstacle);
+                        bool entangled = i == 0 ? start == vehicle.Progress && overlaps : gap >= openingGaps[k] - .0001f;
+                        openingGaps[k] = entangled ? gap : float.NaN;
+                        if (entangled) continue;
+                    }
                     if (!overlaps) continue;
                     blocked = true;
+                    if (LastBlocker == "none") LastBlocker = obstacle.rider ? "rider" : obstacle.walker != null ? "walker" : obstacle.vehicle ? obstacle.vehicle.name : "other";
                     blocker ??= obstacle.walker;
                     if (blocker != null) break;
                 }

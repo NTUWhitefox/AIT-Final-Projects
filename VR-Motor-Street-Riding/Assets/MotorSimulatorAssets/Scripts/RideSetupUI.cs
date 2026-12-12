@@ -631,6 +631,8 @@ namespace AIT.Riding
             Section("混合事件");
             Adjust("MixedDensity", () => $"混合事件密度　每 5 分鐘 {settings.mixedEventsPerFiveMinutes} 次",
                 d => settings.mixedEventsPerFiveMinutes = Mathf.Clamp(settings.mixedEventsPerFiveMinutes + (int)Mathf.Sign(d), 3, 20));
+            Adjust("BackgroundTraffic", () => $"背景車流　{settings.backgroundTrafficPercent}%",
+                d => settings.backgroundTrafficPercent = Mathf.Clamp(settings.backgroundTrafficPercent + 10 * (int)Mathf.Sign(d), 30, 100));
             Section("輸入與視角");
             Switch("Input", () => "輸入  " + settings.inputSource, () =>
             {

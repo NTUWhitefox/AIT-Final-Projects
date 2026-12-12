@@ -45,6 +45,9 @@ namespace AIT.Riding
         bool allowBrake, placedThisTurn, rollingIn;
         int turnsConsidered, hiddenSites, blockedSites, unmatchedSites, firstSite, feeds;
         float corridorEnd, approachStart, cruise, preferredGap;
+        // The rider's recent cruising speed, decaying slowly: a rider who has just turned or
+        // pulled away from a light is expected to get back to it, not to stay at this speed.
+        float riderCruise;
         string approachName;
 
         internal RideTurnLeadSpawner(RideTestSession ride, DistrictTrafficFlow traffic, System.Random random, RidePilotCurbMerge curb = null)
@@ -59,6 +62,7 @@ namespace AIT.Riding
         internal string Status => actor ? allowBrake ? "觀察前方安排的車" : "前方有一般前車" : "等待可安排前車的路段";
         internal int PlacedCount => staged.Count;
         internal bool HasCandidate => actor && CanBrake(actor);
+        internal CityTrafficVehicle Actor => actor;
         internal string Summary => $"turns_considered={turnsConsidered};staged={PlacedCount};side_street_feeds={feeds};visible_or_near_sites={hiddenSites};occupied_sites={blockedSites};unavailable_sites={unmatchedSites}" +
             string.Concat(feedMisses.Select(pair => $";{pair.Key}={pair.Value}"));
 
@@ -69,8 +73,25 @@ namespace AIT.Riding
             return Vector3.Distance(axle, point);
         }
 
+        // Seconds the rider needs to cover `metres`, pulling away at the configured
+        // acceleration up to their recent cruising speed instead of holding the current one.
+        float RiderArrival(float metres)
+        {
+            float now = ride.Model.speed;
+            float cap = ride.Settings.maximumSpeedKph / 3.6f;
+            float target = Mathf.Clamp(riderCruise, Mathf.Max(now, 4.5f), cap);
+            float acceleration = Mathf.Max(.5f, ride.Settings.acceleration);
+            float pullAway = (target - now) / acceleration;
+            float pullAwayMetres = (now + target) * .5f * pullAway;
+            if (metres <= pullAwayMetres)
+                return (-now + Mathf.Sqrt(now * now + 2 * acceleration * metres)) / acceleration;
+            return pullAway + (metres - pullAwayMetres) / target;
+        }
+
         internal void Step(double elapsed, bool mayPlace, bool needEvents)
         {
+            float step = Mathf.Max(0, (float)(elapsed - currentTime));
+            riderCruise = Mathf.Max(ride.Model.speed, riderCruise - .2f * step);
             currentTime = elapsed;
             var navigation = ride.Navigation;
             if (actor)
@@ -84,7 +105,17 @@ namespace AIT.Riding
                     rollingIn = false;
                 }
                 else if (allowBrake && !rollingIn)
-                    actor.SetStudyCruise(Mathf.Max(4.5f, ride.Model.speed - 1.35f));
+                {
+                    // Pace the lead to the rider. A rider coming out of the corner well behind the
+                    // lead could only close at 1.35 m/s and ran out of straight; the lead now holds
+                    // back while the gap is long and resumes once the rider is near the brake window.
+                    // Only while the rider is actually closing: a rider who has settled behind
+                    // the lead would otherwise slow with it and the pair would crawl together.
+                    float riderSpeed = ride.Model.speed;
+                    float gap = riderSpeed > actor.Speed + .8f ? ApproachGap() : float.NaN;
+                    float holdBack = float.IsNaN(gap) ? 0 : Mathf.Clamp((gap - preferredGap - 2) * .4f, 0, 3);
+                    actor.SetStudyCruise(Mathf.Max(holdBack > 0 ? 3f : 4.5f, riderSpeed - 1.35f - holdBack));
+                }
             }
             if (!mayPlace || actor || elapsed < nextCheck) return;
             nextCheck = elapsed + .13;
@@ -197,7 +228,7 @@ namespace AIT.Riding
                 }
                 var point = line.At(station);
                 var forward = (line.At(station + 1) - point).normalized;
-                float riderArrival = (station - from) / rider.speed;
+                float riderArrival = RiderArrival(station - from);
                 int candidates = 0;
                 foreach (var car in traffic.StudyLeadsAt(point))
                 {
@@ -288,7 +319,7 @@ namespace AIT.Riding
             return matches.MoveNext();
         }
 
-        internal const float MixedStraightMinimum = 30;
+        internal const float MixedStraightMinimum = 24;
 
         internal static bool HasMixedStudySite(RideNavigationPlan plan, DistrictTrafficFlow traffic)
         {
@@ -331,6 +362,22 @@ namespace AIT.Riding
             corridorEnd - vehicle.Progress >= EventRunout(vehicle);
 
         internal bool WasStaged(CityTrafficVehicle vehicle) => staged.Contains(vehicle);
+
+        // Metres from the rider to the lead's tail along the approach, NaN when the rider is
+        // not yet on it (still in the turn or on another road).
+        float ApproachGap()
+        {
+            var rider = ride.Model.position;
+            float start = Mathf.Max(0, approachStart);
+            float end = Mathf.Min(approachLine.Length, start + MaximumStudyRoadMetres);
+            float station = approachLine.Nearest(rider, start, end);
+            if (station < start + .25f || (approachLine.At(station) - rider).sqrMagnitude > 2.6f * 2.6f) return float.NaN;
+            var box = actor.GetComponent<BoxCollider>();
+            var tail = box ? box.transform.TransformPoint(box.center - Vector3.forward * (box.size.z * .5f))
+                : actor.transform.position + actor.transform.forward * actor.rearAxleZ;
+            float ahead = approachLine.Nearest(tail, station, end);
+            return ahead - station;
+        }
 
         internal bool RiderSharesApproach(Vector3 rider, Vector3 rear)
         {

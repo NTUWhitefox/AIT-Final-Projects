@@ -22,6 +22,7 @@ namespace AIT.Riding
         double lastScan, onset, blockedAt, paceAt, revealWait, forecastAt, recoveryAt;
         static readonly float[] HiddenPaces = { 0, -.35f, .35f, -.65f, .65f };
         bool measured, brakeSeen, steerSeen, entered, recovering;
+        bool rollingRoute;
         int run, screened, occluded, matched, occupied, noRefuge, abandoned, escaped, closePasses;
 
         internal RidePilotCornerCrossing(RideTestSession ride, DistrictTrafficFlow traffic)
@@ -40,20 +41,21 @@ namespace AIT.Riding
         internal Vector3 TargetPosition => actor.transform.position + Vector3.up * 1.9f;
         internal string Status { get; private set; } = "尋找遮蔽處及車流空檔";
 
-        internal void Start(int runId, RideNavigationPlan plan)
+        internal void Start(int runId, RideNavigationPlan plan, bool rolling = false)
         {
             run = runId;
+            rollingRoute = rolling;
             PrepareSites(plan);
         }
 
-        internal static int RouteSiteCount(DistrictTrafficFlow traffic, RideNavigationPlan plan, bool firstOnly = false)
+        internal static int RouteSiteCount(DistrictTrafficFlow traffic, RideNavigationPlan plan, bool firstOnly = false, bool rolling = false)
         {
             var groups = new HashSet<int>();
             foreach (var site in traffic.cornerCrossings)
             {
                 if (groups.Contains(site.roadsideGroup)) continue;
                 float at = plan.FindDirectedStation(site.conflict, site.approach, 2.2f);
-                if (at < 20 || at > plan.Length - 20 || !StraightApproach(plan, site, at)) continue;
+                if (at < 20 || at > plan.Length - 20 || !StraightApproach(plan, site, at, rolling)) continue;
                 if (firstOnly) return 1;
                 groups.Add(site.roadsideGroup);
             }
@@ -77,19 +79,22 @@ namespace AIT.Riding
             foreach (var candidate in traffic.cornerCrossings)
             {
                 float at = plan?.FindDirectedStation(candidate.conflict, candidate.approach, 2.2f) ?? 0;
-                if (at < 0 || plan != null && !StraightApproach(plan, candidate, at)) continue;
+                if (at < 0 || plan != null && !StraightApproach(plan, candidate, at, rollingRoute)) continue;
                 straightSites.Add(candidate, at);
                 groups.Add(candidate.roadsideGroup);
             }
             SiteCount = groups.Count;
         }
 
-        static bool StraightApproach(RideNavigationPlan plan, RideHazardSite candidate, float at)
+        // A site needs the rider heading straight at it. A rolling route turns every 50-60 m,
+        // so there it asks for a shorter straight run-up: 2 s at riding speed, not 4.
+        static bool StraightApproach(RideNavigationPlan plan, RideHazardSite candidate, float at, bool rolling)
         {
+            float before = rolling ? 18 : 25, after = rolling ? 8 : 12;
             foreach (var turn in plan.Decisions)
-                if (turn.turn != 0 && turn.distance >= at - 25 && turn.distance <= at + 12) return false;
+                if (turn.turn != 0 && turn.distance >= at - before && turn.distance <= at + after) return false;
             var line = plan.Line;
-            for (float d = -24; d < 12; d += 4)
+            for (float d = rolling ? -12 : -24; d < (rolling ? 8 : 12); d += 4)
             {
                 var tangent = line.At(at + d + 4) - line.At(at + d);
                 if (tangent.sqrMagnitude > .1f && Vector3.Dot(tangent.normalized, candidate.approach) < .9848f) return false;
@@ -109,6 +114,15 @@ namespace AIT.Riding
             }
             if (!allowStart || elapsed < lastScan + .10 || ride.Model.speed < 3 || ride.CurrentInput.brake > .18f) return;
             lastScan = elapsed;
+            // Right after a corner the rider's line and speed are still settling and every forecast
+            // made there has been wrong by a metre or more; on a rolling route wait until the
+            // rider is 14 m past the turn before a walker may step out.
+            if (rollingRoute && selectedPlan != null && ride.Navigation)
+            {
+                float at = ride.Navigation.RouteProgress(ride.Model.position);
+                foreach (var turn in selectedPlan.Decisions)
+                    if (turn.turn != 0 && at >= turn.distance - 4 && at <= turn.outgoingStart + 14) return;
+            }
             var forward = Quaternion.Euler(0, ride.Model.yaw, 0) * Vector3.forward;
             foreach (var candidate in straightSites.Keys)
             {
@@ -116,6 +130,7 @@ namespace AIT.Riding
                 var delta = candidate.conflict - ride.Model.position;
                 float gap = Vector3.Dot(delta, candidate.approach);
                 if (gap < 7 || gap > 29 || Vector3.Dot(forward, candidate.approach) < .90f ||
+                    rollingRoute && Mathf.Abs(ride.Model.yawRate) > .15f ||
                     Mathf.Abs(Vector3.Dot(delta, CityRoadNetwork.Right(candidate.approach))) > 2.45f) continue;
                 screened++;
                 if (!FindLaunch(candidate, out float initial, out float candidateSpeed, out var actualPath, out float across))
@@ -230,7 +245,10 @@ namespace AIT.Riding
                 float contact = -1;
                 var forecast = ride.Model.speed < 2.6f || !InForwardCorridor(ride.Model.position, point)
                     ? CrossingForecast.OutsideApproach : Forecast(site, path, speed, next, false, out contact);
-                if (forecast == CrossingForecast.ClosePass && RevealDistance(ride.Model.position, point))
+                // A close pass rests on where the rider will be in a second or two; on a rolling route,
+                // where speed and line are still settling after a corner, that guess was wrong by
+                // enough to make it a contact, so there the walker waits at the kerb instead.
+                if (forecast == CrossingForecast.ClosePass && !rollingRoute && contact >= 1.6f && RevealDistance(ride.Model.position, point))
                 {
                     closePasses++;
                     measured = true;
@@ -422,7 +440,12 @@ namespace AIT.Riding
         CrossingForecast Forecast(RideHazardSite candidate, NavigationLine pathLine, float pace, float start, bool lookForReveal, out float contact)
         {
             float visibleAt = lookForReveal ? -1 : 0;
-            float hardSpeed = ride.Model.speed, hardTravel = 0;
+            // A rider pulling away from a corner is faster by the time they react: the braking
+            // forecast uses the speed they will have then. The continuing path keeps the current
+            // speed, since a faster assumption there turns a real meeting into a predicted close pass.
+            // Any rider may be at full throttle by then, so the configured acceleration is assumed.
+            float riderSpeed = ride.Model.speed + Mathf.Max(ride.Model.acceleration, ride.Settings.acceleration) * .9f;
+            float hardSpeed = riderSpeed, hardTravel = 0;
             float radius = ContactRadius + .07f;
             float closePass = -1;
             contact = -1;
@@ -463,7 +486,21 @@ namespace AIT.Riding
                 if (closePass < 0 && visibleAt >= 0 && separation < ClosePassRadius * ClosePassRadius)
                     closePass = seconds - visibleAt;
             }
-            if (contact >= 0) return contact is >= .9f and <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
+            // The braking path above only checks that the rider and walker are never in the same
+            // place at the same time; a hard-braking rider may slip past ahead of the walker, and a
+            // rider a little slower or later than assumed then meets the walker in the lane. A
+            // calibrated event asks for more: the prompt full brake must stop short of the walker's line.
+            if (contact >= 0)
+            {
+                float react = Mathf.Max(0, visibleAt) + PlanarScooterModel.StudyReactionSeconds + (lookForReveal ? .12f : .025f);
+                float pull = Mathf.Max(0, ride.Model.acceleration);
+                float speedAtBrake = ride.Model.speed + pull * react;
+                float stopTravel = ride.Model.speed * react + .5f * pull * react * react + speedAtBrake * speedAtBrake / (2 * Mathf.Max(.5f, ride.Settings.brakingDeceleration));
+                float lineGap = Vector3.Dot(candidate.conflict - ride.Model.position, candidate.approach) - ContactRadius - .4f;
+                if (stopTravel > lineGap) return CrossingForecast.TooLateToBrake;
+            }
+            // A rolling route meets the walker just after a corner, where speed is still changing; it asks for more time.
+            if (contact >= 0) return contact >= (rollingRoute ? 1.4f : .9f) && contact <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
             if (closePass is >= .85f and <= 2.75f)
             {
                 contact = closePass;

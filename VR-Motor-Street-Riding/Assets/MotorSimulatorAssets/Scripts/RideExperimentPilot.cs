@@ -129,7 +129,7 @@ namespace AIT.Riding
             int curbSites = curbMerge != null ? curbMerge.UnusedSitesOn(plan) : RidePilotCurbMerge.SiteCount(traffic, plan);
             if (curbSites > 0 && (curbMerge?.Presented ?? 0) < 2)
                 score += (curbMerge?.Presented ?? 0) == 0 ? ActiveSeconds >= LimitSeconds * .4 ? 7 : 4 : 2;
-            if ((crossing?.Presented ?? 0) < 2 && RidePilotCornerCrossing.RouteSiteCount(traffic, plan, firstOnly: true) > 0)
+            if ((crossing?.Presented ?? 0) < 2 && RidePilotCornerCrossing.RouteSiteCount(traffic, plan, firstOnly: true, rolling: UsesRoute && session.Navigation.Rolling) > 0)
                 score += (crossing?.Presented ?? 0) == 0 ? 3 : 1;
             if ((leadBrake?.Presented ?? 0) < 2 && plan.LongestStraight >= RideTurnLeadSpawner.MixedStraightMinimum &&
                 RideTurnLeadSpawner.HasMixedStudySite(plan, traffic))
@@ -158,20 +158,21 @@ namespace AIT.Riding
             crossing = MixedEnabled && traffic && traffic.cornerPedestrian && traffic.cornerCrossings.Length > 0
                 ? new RidePilotCornerCrossing(session, traffic) : null;
             blindSpot = (MixedEnabled || BlindSpotEnabled) && CanUseLeadBrake ? new RidePilotBlindSpot(session, traffic) : null;
+            if (traffic) traffic.ApplyBackgroundTraffic(session.Settings.backgroundTrafficPercent);
             var plan = UsesRoute ? session.Navigation.Selected : null;
             string routeLength = UsesRoute ? FormattableString.Invariant($";planned_m={session.Navigation.Selected.Length:F1}") : "";
-            session.Emit("study_pilot_start", $"{Info};max_active_s={LimitSeconds};debug={DebugEnabled}{routeLength}");
+            session.Emit("study_pilot_start", $"{Info};max_active_s={LimitSeconds};debug={DebugEnabled};background_traffic={session.Settings.backgroundTrafficPercent}{routeLength}");
             LogRiderDynamics();
             leadBrake?.Start(run, LimitSeconds, MixedEnabled, curbMerge);
             curbMerge?.Start(run, plan, MixedEnabled, UsesRoute && session.Navigation.Rolling);
-            crossing?.Start(run, plan);
+            crossing?.Start(run, plan, UsesRoute && session.Navigation.Rolling);
             if (MixedEnabled)
             {
                 int seed = Guid.NewGuid().GetHashCode();
                 eventRandom = new Random(seed);
                 eventGoal = Math.Max(1, (int)Math.Round(LimitSeconds * Mathf.Clamp(session.Settings.mixedEventsPerFiveMinutes, 3, 20) / 300d, MidpointRounding.AwayFromZero));
                 nextMixedEvent = 12 + eventRandom.NextDouble() * 6;
-                session.Emit("mixed_hazard_schedule", FormattableString.Invariant($"{Info};seed={seed};goal={eventGoal};curb_sites={(traffic ? RidePilotCurbMerge.SiteCount(traffic, plan) : 0)};crossing_sites={crossing?.SiteCount ?? 0}"));
+                session.Emit("mixed_hazard_schedule", FormattableString.Invariant($"{Info};seed={seed};goal={eventGoal};curb_sites={(traffic ? RidePilotCurbMerge.SiteCount(traffic, plan, UsesRoute && session.Navigation.Rolling) : 0)};crossing_sites={crossing?.SiteCount ?? 0}"));
             }
         }
 

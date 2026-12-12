@@ -101,6 +101,7 @@ namespace AIT.Riding
                 nextCheck = elapsed + (turnLead != null && turnLead.HasCandidate ? Time.fixedDeltaTime * .9 : .08);
                 lastSearch = TryStart(elapsed, allowTraffic);
                 searches[(int)lastSearch]++;
+                TraceLead(elapsed);
                 return;
             }
 
@@ -129,13 +130,33 @@ namespace AIT.Riding
             if (elapsed - began >= ObservationTime) End(elapsed, "complete");
         }
 
+        double nextLeadTrace;
+        // While a staged lead is ahead, log how the rider sits behind it twice a second, so a ride
+        // that never triggers shows whether the rider was off the corridor, too far or too fast.
+        void TraceLead(double elapsed)
+        {
+            var lead = turnLead?.Actor;
+            if (!lead || !turnLead.HasCandidate || elapsed < nextLeadTrace) return;
+            nextLeadTrace = elapsed + .5;
+            var box = lead.GetComponent<BoxCollider>();
+            if (!box) return;
+            var forward = lead.transform.forward;
+            float gap = RearGap(box, forward);
+            if (gap > 45 || gap < -10) return;
+            float lateral = Vector3.Dot(box.transform.position - ride.Model.position, CityRoadNetwork.Right(forward));
+            ride.Emit("lead_trace", FormattableString.Invariant(
+                $"actor={lead.name};result={lastSearch};gap_m={gap:F1};lateral_m={lateral:F2};corridor_m={ApproachWidth(box) + .2f:F2};rider_mps={ride.Model.speed:F1};lead_mps={lead.Speed:F1};heading_dot={Vector3.Dot(Quaternion.Euler(0, ride.Model.yaw, 0) * Vector3.forward, forward):F2};brake={ride.CurrentInput.brake:F2}"));
+        }
+
         SearchResult TryStart(double elapsed, bool allowTraffic)
         {
             float riderSpeed = ride.Model.speed;
             bool prepared = turnLead != null;
             bool mayRehearse = prepared && !turnLead.HasCandidate && Presented == 0 && !practiced &&
                 elapsed >= RehearsalAfterSeconds && (!mixedTrial || allowTraffic);
-            float minimumSpeed = mixedTrial ? 5f : prepared ? 2.85f : 3.5f;
+            // A rider in traffic cruises around 5 m/s and spends much of a ride below it; the
+            // brake calibration scales with speed, so a slower following rider still gets an event.
+            float minimumSpeed = mixedTrial ? 3.6f : prepared ? 2.85f : 3.5f;
             bool startingBrake = ride.CurrentInput.brake > (prepared ? PlanarScooterModel.StudyLightBrake + .01f : .15f);
             if (riderSpeed < (mayRehearse ? 1.4f : minimumSpeed)) return SearchResult.RiderSlow;
             if (startingBrake && !mayRehearse) return SearchResult.RiderBraking;
@@ -331,17 +352,26 @@ namespace AIT.Riding
                 lightDistance += lightSpeed * dt;
                 hardClosure = Mathf.Max(hardClosure, hardDistance - leadDistance);
                 // A distant encounter that only becomes a contact much later feels like following.
-                if (time < (turnLead != null ? 3.45f : LightContactHorizon))
+                // A rider following at an ordinary two-second headway sat just outside the
+                // 3.45 s horizon on every approach; the mixed trial accepts a slightly later contact.
+                if (time < (turnLead != null ? 4.4f : LightContactHorizon))
                     lightClosure = Mathf.Max(lightClosure, lightDistance - leadDistance);
             }
             return turnLead == null ? (Mathf.Max(2.2f, hardClosure + .45f), lightClosure - .45f)
-                : (Mathf.Max(1.8f, hardClosure + .3f), lightClosure - .2f);
+                : (Mathf.Max(1.8f, hardClosure + (mixedTrial ? 3.5f : .3f)), lightClosure - .2f);
         }
 
         float RollingSpeed(float startingSpeed) => Mathf.Max(turnLead == null ? MinimumLeadRollingSpeed : 1.5f, startingSpeed * .4f);
         static float RehearsalRollingSpeed(float startingSpeed) => Mathf.Max(.7f, startingSpeed * .4f);
+        // In the mixed trial a lead that brakes to a crawl stays there for a moment instead of
+        // pulling away the instant it gets there: a rider at an ordinary headway then still has
+        // to brake, which widens the gap window the event can start from.
         bool ShouldRelease(double elapsed, float speed, float target)
-            => elapsed >= (target <= .90f ? 2.15f : MaximumLeadBrakeTime) || speed <= target + .001f;
+        {
+            bool crawl = target <= .90f;
+            if (elapsed >= (crawl ? mixedTrial ? 3.2f : 2.15f : MaximumLeadBrakeTime)) return true;
+            return speed <= target + .001f && !(crawl && mixedTrial && elapsed < 2.5);
+        }
 
         static SearchResult Later(SearchResult a, SearchResult b) => a >= b ? a : b;
         static float ApproachWidth(BoxCollider box) => Mathf.Min(1.65f, box.size.x * .5f + .49f);

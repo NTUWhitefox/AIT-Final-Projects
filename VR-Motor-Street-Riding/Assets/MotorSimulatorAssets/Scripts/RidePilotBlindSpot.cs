@@ -394,14 +394,17 @@ namespace AIT.Riding
             float latest = prediction.guided
                 ? Mathf.Min(LatestApproachSeconds, (prediction.atExit - prediction.station - 1.5f) / speed)
                 : LatestApproachSeconds;
-            if (latest < MinimumApproachSeconds) return false;
+            // The last check that failed, counted once per call so the summary says
+            // which part of the geometry rules the pass out on this route.
+            string why = "ig_turn_too_close";
+            if (latest < MinimumApproachSeconds) { Miss(why); return false; }
             for (int choice = 0; choice < timeChoices; choice++)
             {
                 float t = Mathf.Lerp(MinimumApproachSeconds, latest, ((first + choice) % timeChoices) / (timeChoices - 1f));
                 // A rider takes the inside of a turn about two seconds before the junction, onto
                 // the passing line; the pass must be done before that, so the actor arrives early.
                 float arrive = t - (prediction.kind == Maneuver.Turn ? 2.5f : 0);
-                if (arrive < 1.6f) continue;
+                if (arrive < 1.6f) { why = "ig_arrive_early"; continue; }
                 // Riders commonly take the inside of a turn before the lane-centre
                 // navigation line bends. Time the approach slightly earlier for turns.
                 var player = PlayerAt(prediction, speed, offset, arrive + (prediction.kind == Maneuver.Turn ? .24f : 0));
@@ -411,33 +414,33 @@ namespace AIT.Riding
                 bool beforeTurn = !turning && prediction.kind == Maneuver.Turn &&
                     (Vector3.Dot(after - player, side) >= 1.25f ||
                      Vector3.Dot(PlayerAt(prediction, speed, offset, t + .24f) - rider.position, side) >= .85f);
-                if (!turning && !beforeTurn) continue;
+                if (!turning && !beforeTurn) { why = "ig_rider_not_turning"; continue; }
                 float matchedPace = (rearGap + Vector3.Dot(player - rider.position, rider.Forward)) / arrive;
                 for (int refinement = -1; refinement <= 1; refinement++)
                 {
                     float candidatePace = matchedPace + refinement * .5f;
-                    if (candidatePace < speed + 1.15f || candidatePace > Mathf.Min(MaximumPace, speed + MaximumClosing)) continue;
+                    if (candidatePace < speed + 1.15f || candidatePace > Mathf.Min(MaximumPace, speed + MaximumClosing)) { why = "ig_pace_range"; continue; }
                     float travel = candidatePace * arrive;
                     bike.Sample(progress + travel, out var axle, out float yaw, out _);
                     var rotation = Quaternion.Euler(0, yaw, 0);
                     var point = axle - rotation * Vector3.forward * bike.rearAxleZ;
                     if (Vector3.Dot(rotation * Vector3.forward, rider.Forward) < .85f ||
-                        Mathf.Abs(Vector3.Dot(player - point, rotation * Vector3.forward)) > 1.15f ||
-                        !bike.StudyCanApproach(progress, travel)) continue;
+                        Mathf.Abs(Vector3.Dot(player - point, rotation * Vector3.forward)) > 1.15f) { why = "ig_meeting_point"; continue; }
+                    if (!bike.StudyCanApproach(progress, travel)) { why = "ig_route_blocked"; continue; }
                     if (beforeTurn)
                     {
                         float passingSide = Vector3.Dot(point - player, side);
                         if (passingSide < 1.05f || passingSide > 3.1f ||
-                            Vector3.Dot(after - point, side) < -.45f) continue;
+                            Vector3.Dot(after - point, side) < -.45f) { why = "ig_turn_side"; continue; }
                     }
-                    else if (Mathf.Abs(Vector3.Dot(player - point, rotation * Vector3.right)) > .87f) continue;
+                    else if (Mathf.Abs(Vector3.Dot(player - point, rotation * Vector3.right)) > .87f) { why = "ig_lateral"; continue; }
                     // Reject a pass whose normal curve braking would make the
                     // actor arrive materially later than the planned conflict.
                     // A run-in that starts in a side street includes a corner the actor slows
                     // for; the delay is integrated along the path rather than guessed.
-                    if (TravelSeconds(bike, progress, travel, candidatePace) - arrive > 2.6f) continue;
+                    if (TravelSeconds(bike, progress, travel, candidatePace) - arrive > 2.6f) { why = "ig_bends_too_slow"; continue; }
                     // The pass needs speed at the pass point: a route that bends sharply there is no use.
-                    if (bike.StudyOvertakePaceLimit(progress + travel, candidatePace) < candidatePace - 2.5f) continue;
+                    if (bike.StudyOvertakePaceLimit(progress + travel, candidatePace) < candidatePace - 2.5f) { why = "ig_bend_at_pass"; continue; }
                     pace = candidatePace;
                     runup = travel;
                     return true;
@@ -448,19 +451,19 @@ namespace AIT.Riding
             // before the junction. A clear same-direction passing lane can still
             // supply an approach; actual visibility and clearance decide presentation.
             float latestApproach = latest - (prediction.kind == Maneuver.Turn ? 2.5f : 0);
-            if (latestApproach < 1.6f) return false;
+            if (latestApproach < 1.6f) { Miss(why); return false; }
             float approachTime = Mathf.Lerp(Mathf.Min(2.9f, latestApproach), latestApproach, first / (timeChoices - 1f));
             float approachPace = speed + rearGap / approachTime;
-            if (approachPace > MaximumPace || approachPace - speed > MaximumClosing) return false;
+            if (approachPace > MaximumPace || approachPace - speed > MaximumClosing) { Miss(why + "+ap_pace"); return false; }
             float approachRunup = approachPace * approachTime;
-            if (!bike.StudyCanApproach(progress, approachRunup)) return false;
+            if (!bike.StudyCanApproach(progress, approachRunup)) { Miss(why + "+ap_route"); return false; }
             float approachStation = progress + Mathf.Min(approachRunup, rearGap + 3);
             bike.Sample(approachStation, out var axleAtApproach, out var yawAtApproach, out _);
             var headingAtApproach = Quaternion.Euler(0, yawAtApproach, 0) * Vector3.forward;
             var bikeAtApproach = axleAtApproach - headingAtApproach * bike.rearAxleZ;
             float lateral = Vector3.Dot(bikeAtApproach - rider.position, side);
             if (Vector3.Dot(headingAtApproach, rider.Forward) < .85f || lateral is < .95f or > 3.6f ||
-                TravelSeconds(bike, progress, approachRunup, approachPace) - approachTime > 2.6f) return false;
+                TravelSeconds(bike, progress, approachRunup, approachPace) - approachTime > 2.6f) { Miss(why + "+ap_lateral"); return false; }
             pace = approachPace;
             runup = approachRunup;
             return true;
