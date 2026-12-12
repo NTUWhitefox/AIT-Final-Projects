@@ -169,7 +169,7 @@ namespace AIT.Riding
             {
                 int seed = Guid.NewGuid().GetHashCode();
                 eventRandom = new Random(seed);
-                eventGoal = Math.Max(1, (int)Math.Round(LimitSeconds * 7d / 300, MidpointRounding.AwayFromZero));
+                eventGoal = Math.Max(1, (int)Math.Round(LimitSeconds * Mathf.Clamp(session.Settings.mixedEventsPerFiveMinutes, 3, 20) / 300d, MidpointRounding.AwayFromZero));
                 nextMixedEvent = 12 + eventRandom.NextDouble() * 6;
                 session.Emit("mixed_hazard_schedule", FormattableString.Invariant($"{Info};seed={seed};goal={eventGoal};curb_sites={(traffic ? RidePilotCurbMerge.SiteCount(traffic, plan) : 0)};crossing_sites={crossing?.SiteCount ?? 0}"));
             }
@@ -246,14 +246,14 @@ namespace AIT.Riding
             for (int priority = 0; priority <= (finalSlot ? 2 : 1); priority++)
             {
                 if (leadBrake != null && Start(leads, priority))
-                    leadBrake.Step(ActiveSeconds, true, allowTraffic: ActiveSeconds >= 75);
+                    leadBrake.Step(ActiveSeconds, true, allowTraffic: ActiveSeconds >= 30);
                 if (crossing != null && Start(pedestrians, priority))
                     crossing.Step(ActiveSeconds, true);
                 if (blindSpot != null && Start(overtakes, priority))
                     blindSpot.Step(ActiveSeconds, true);
             }
 
-            if (Presented > previous) nextMixedEvent = ActiveSeconds + 9 + eventRandom.NextDouble() * 3;
+            if (Presented > previous) nextMixedEvent = ActiveSeconds + 6 + eventRandom.NextDouble() * 2;
         }
 
         internal void LogRiderDynamics()

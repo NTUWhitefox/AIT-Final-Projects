@@ -58,6 +58,7 @@ namespace AIT.Riding
         [Header("Forward obstacle pilot")]
         public bool hazardEventsEnabled;
         [Range(.6f, 2f)] public float hazardLeadSeconds = 1.1f;
+        [Range(3, 20)] public int mixedEventsPerFiveMinutes = 10;
 
         [Header("Logging (local; no network transmission)")]
         [Range(1, 90)] public int telemetryHz = 20;

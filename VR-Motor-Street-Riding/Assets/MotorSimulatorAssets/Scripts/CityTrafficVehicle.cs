@@ -347,7 +347,8 @@ namespace AIT.Riding
                 float station = routeStart + distance;
                 var from = route.At(station - .5f);
                 var heading = (route.At(station + .5f) - from).normalized;
-                if ((point - route.At(station)).sqrMagnitude > 1.25f * 1.25f ||
+                // Scooters keep right of the lane centre the rider follows; 2 m still counts as the same road.
+                if ((point - route.At(station)).sqrMagnitude > 2f * 2f ||
                     Vector3.Dot(Quaternion.Euler(0, yaw, 0) * Vector3.forward, heading) < .965f)
                     return clear;
                 if (distance >= length) return length;

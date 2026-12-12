@@ -115,6 +115,7 @@ namespace AIT.Riding
             Range(s.mirrorUpdatesPerSecond, 5, 60, "Mirror update rate");
             Range(s.mirrorResolution, 128, 1024, "Mirror resolution"); Range(s.telemetryHz, 1, 90, "Telemetry rate");
             Range(s.hazardLeadSeconds, .6f, 2f, "Obstacle lead time");
+            Range(s.mixedEventsPerFiveMinutes, 3, 20, "Mixed events per five minutes");
         }
         static void Range(float value, float min, float max, string label)
         {
