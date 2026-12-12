@@ -38,7 +38,7 @@ namespace AIT.Riding
         internal string Result { get; private set; }
         internal bool CanUseLeadBrake => traffic && traffic.vehicles is { Length: > 0 };
         internal bool CanUseCurbMerge => traffic && traffic.curbVehicles is { Length: > 0 };
-        internal bool MixedEnabled { get; private set; }
+        internal bool MixedEnabled { get => session.Settings.mixedEventsOn; private set => session.Settings.mixedEventsOn = value; }
         internal bool BlindSpotEnabled { get; private set; }
         internal bool LeadBrakeEnabled { get; private set; }
         internal bool CurbMergeEnabled { get; private set; }

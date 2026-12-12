@@ -58,6 +58,8 @@ namespace AIT.Riding
         [Header("Forward obstacle pilot")]
         public bool hazardEventsEnabled;
         [Range(.6f, 2f)] public float hazardLeadSeconds = 1.1f;
+        // Whether a pilot ride schedules the mixed hazards; kept in the profile so a session cannot start without them by accident.
+        public bool mixedEventsOn = true;
         [Range(3, 20)] public int mixedEventsPerFiveMinutes = 10;
         // Share of the baked background fleet that drives during a pilot ride; the rest stay parked out of play.
         [Range(30, 100)] public int backgroundTrafficPercent = 100;
