@@ -22,6 +22,7 @@ namespace AIT.Riding
         double lastScan, onset, blockedAt, paceAt, revealWait, forecastAt, recoveryAt;
         static readonly float[] HiddenPaces = { 0, -.35f, .35f, -.65f, .65f };
         bool measured, brakeSeen, steerSeen, entered, recovering;
+        bool rollingRoute;
         int run, screened, occluded, matched, occupied, noRefuge, abandoned, escaped, closePasses;
 
         internal RidePilotCornerCrossing(RideTestSession ride, DistrictTrafficFlow traffic)
@@ -40,20 +41,21 @@ namespace AIT.Riding
         internal Vector3 TargetPosition => actor.transform.position + Vector3.up * 1.9f;
         internal string Status { get; private set; } = "尋找遮蔽處及車流空檔";
 
-        internal void Start(int runId, RideNavigationPlan plan)
+        internal void Start(int runId, RideNavigationPlan plan, bool rolling = false)
         {
             run = runId;
+            rollingRoute = rolling;
             PrepareSites(plan);
         }
 
-        internal static int RouteSiteCount(DistrictTrafficFlow traffic, RideNavigationPlan plan, bool firstOnly = false)
+        internal static int RouteSiteCount(DistrictTrafficFlow traffic, RideNavigationPlan plan, bool firstOnly = false, bool rolling = false)
         {
             var groups = new HashSet<int>();
             foreach (var site in traffic.cornerCrossings)
             {
                 if (groups.Contains(site.roadsideGroup)) continue;
                 float at = plan.FindDirectedStation(site.conflict, site.approach, 2.2f);
-                if (at < 20 || at > plan.Length - 20 || !StraightApproach(plan, site, at)) continue;
+                if (at < 20 || at > plan.Length - 20 || !StraightApproach(plan, site, at, rolling)) continue;
                 if (firstOnly) return 1;
                 groups.Add(site.roadsideGroup);
             }
@@ -77,19 +79,22 @@ namespace AIT.Riding
             foreach (var candidate in traffic.cornerCrossings)
             {
                 float at = plan?.FindDirectedStation(candidate.conflict, candidate.approach, 2.2f) ?? 0;
-                if (at < 0 || plan != null && !StraightApproach(plan, candidate, at)) continue;
+                if (at < 0 || plan != null && !StraightApproach(plan, candidate, at, rollingRoute)) continue;
                 straightSites.Add(candidate, at);
                 groups.Add(candidate.roadsideGroup);
             }
             SiteCount = groups.Count;
         }
 
-        static bool StraightApproach(RideNavigationPlan plan, RideHazardSite candidate, float at)
+        // A site needs the rider heading straight at it. A rolling route turns every 50-60 m,
+        // so there it asks for a shorter straight run-up: 2 s at riding speed, not 4.
+        static bool StraightApproach(RideNavigationPlan plan, RideHazardSite candidate, float at, bool rolling)
         {
+            float before = rolling ? 13 : 25, after = rolling ? 8 : 12;
             foreach (var turn in plan.Decisions)
-                if (turn.turn != 0 && turn.distance >= at - 25 && turn.distance <= at + 12) return false;
+                if (turn.turn != 0 && turn.distance >= at - before && turn.distance <= at + after) return false;
             var line = plan.Line;
-            for (float d = -24; d < 12; d += 4)
+            for (float d = rolling ? -12 : -24; d < (rolling ? 8 : 12); d += 4)
             {
                 var tangent = line.At(at + d + 4) - line.At(at + d);
                 if (tangent.sqrMagnitude > .1f && Vector3.Dot(tangent.normalized, candidate.approach) < .9848f) return false;

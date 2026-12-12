@@ -129,7 +129,7 @@ namespace AIT.Riding
             int curbSites = curbMerge != null ? curbMerge.UnusedSitesOn(plan) : RidePilotCurbMerge.SiteCount(traffic, plan);
             if (curbSites > 0 && (curbMerge?.Presented ?? 0) < 2)
                 score += (curbMerge?.Presented ?? 0) == 0 ? ActiveSeconds >= LimitSeconds * .4 ? 7 : 4 : 2;
-            if ((crossing?.Presented ?? 0) < 2 && RidePilotCornerCrossing.RouteSiteCount(traffic, plan, firstOnly: true) > 0)
+            if ((crossing?.Presented ?? 0) < 2 && RidePilotCornerCrossing.RouteSiteCount(traffic, plan, firstOnly: true, rolling: UsesRoute && session.Navigation.Rolling) > 0)
                 score += (crossing?.Presented ?? 0) == 0 ? 3 : 1;
             if ((leadBrake?.Presented ?? 0) < 2 && plan.LongestStraight >= RideTurnLeadSpawner.MixedStraightMinimum &&
                 RideTurnLeadSpawner.HasMixedStudySite(plan, traffic))
@@ -164,7 +164,7 @@ namespace AIT.Riding
             LogRiderDynamics();
             leadBrake?.Start(run, LimitSeconds, MixedEnabled, curbMerge);
             curbMerge?.Start(run, plan, MixedEnabled, UsesRoute && session.Navigation.Rolling);
-            crossing?.Start(run, plan);
+            crossing?.Start(run, plan, UsesRoute && session.Navigation.Rolling);
             if (MixedEnabled)
             {
                 int seed = Guid.NewGuid().GetHashCode();

@@ -319,7 +319,7 @@ namespace AIT.Riding
             return matches.MoveNext();
         }
 
-        internal const float MixedStraightMinimum = 30;
+        internal const float MixedStraightMinimum = 24;
 
         internal static bool HasMixedStudySite(RideNavigationPlan plan, DistrictTrafficFlow traffic)
         {
