@@ -46,9 +46,6 @@ namespace AIT.Riding
         // Participant tutorial (RideStudyUI): one open-ended rolling-navigation run whose
         // lead-brake and overtake modules only step while the matching stage is on.
         internal bool Tutorial { get; private set; }
-        internal bool TutorialLead, TutorialBlind;
-        internal int LeadPresented => leadBrake?.Presented ?? 0;
-        internal int BlindSpotPresented => blindSpot?.Presented ?? 0;
         internal RidePilotLeadBrake LeadBrake => leadBrake;
         internal RidePilotCurbMerge CurbMerge => curbMerge;
         internal bool HasEvents => leadBrake != null || curbMerge != null || crossing != null || blindSpot != null;
@@ -115,7 +112,7 @@ namespace AIT.Riding
         internal void ConfigureFormal(int condition, int seconds)
         {
             if (Engaged) Close("formal_reconfigure");
-            Tutorial = TutorialLead = TutorialBlind = false;
+            Tutorial = false;
             Condition = condition;
             LimitSeconds = Math.Max(DurationStep, seconds);
             MixedEnabled = CanUseLeadBrake;
@@ -123,14 +120,13 @@ namespace AIT.Riding
             DebugEnabled = false;
         }
 
-        internal void ClearFormal() { if (!Engaged) { Condition = -1; Tutorial = TutorialLead = TutorialBlind = false; } }
+        internal void ClearFormal() { if (!Engaged) { Condition = -1; Tutorial = false; } }
 
         internal void ConfigureTutorial()
         {
             if (Engaged) Close("tutorial_reconfigure");
             Condition = 0;
             Tutorial = true;
-            TutorialLead = TutorialBlind = false;
             LimitSeconds = 36000;
             MixedEnabled = false;
             BlindSpotEnabled = LeadBrakeEnabled = CurbMergeEnabled = false;
@@ -191,11 +187,11 @@ namespace AIT.Riding
             run++;
             route = UsesRoute ? session.Navigation.RouteId : "free";
             phase = Phase.Active;
-            leadBrake = (MixedEnabled || LeadBrakeEnabled || Tutorial) && CanUseLeadBrake ? new RidePilotLeadBrake(session, traffic) : null;
+            leadBrake = (MixedEnabled || LeadBrakeEnabled) && CanUseLeadBrake ? new RidePilotLeadBrake(session, traffic) : null;
             curbMerge = (MixedEnabled || CurbMergeEnabled) && CanUseCurbMerge ? new RidePilotCurbMerge(session, traffic) : null;
             crossing = MixedEnabled && traffic && traffic.cornerPedestrian && traffic.cornerCrossings.Length > 0
                 ? new RidePilotCornerCrossing(session, traffic) : null;
-            blindSpot = (MixedEnabled || BlindSpotEnabled || Tutorial) && CanUseLeadBrake ? new RidePilotBlindSpot(session, traffic) : null;
+            blindSpot = (MixedEnabled || BlindSpotEnabled) && CanUseLeadBrake ? new RidePilotBlindSpot(session, traffic) : null;
             if (traffic) traffic.ApplyBackgroundTraffic(session.Settings.backgroundTrafficPercent);
             var plan = UsesRoute ? session.Navigation.Selected : null;
             string routeLength = UsesRoute ? FormattableString.Invariant($";planned_m={session.Navigation.Selected.Length:F1}") : "";
@@ -224,11 +220,7 @@ namespace AIT.Riding
             if (ActiveSeconds < LimitSeconds)
             {
                 if (UsesRoute && session.Navigation.Rolling) curbMerge?.FollowPlan(session.Navigation.EventPlan);
-                if (Tutorial)
-                {
-                    if (TutorialLead) leadBrake?.Step(ActiveSeconds, true, true);
-                    if (TutorialBlind) blindSpot?.Step(ActiveSeconds);
-                }
+                if (Tutorial) { } // forced encounters are driven by RideStudyUI
                 else if (MixedEnabled) StepMixed();
                 else if (blindSpot != null) blindSpot.Step(ActiveSeconds);
                 else

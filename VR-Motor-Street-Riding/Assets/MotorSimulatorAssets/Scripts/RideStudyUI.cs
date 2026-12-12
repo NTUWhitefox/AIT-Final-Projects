@@ -44,8 +44,8 @@ namespace AIT.Riding
             ("倒退", "按住倒退鍵，往後退 2 公尺。", "倒退 2 m"),
             ("手機導航", "照手機畫面的指示騎，完成一個轉彎。", "照手機完成一個轉彎"),
             ("轉向震動", "轉彎前把手會震：左轉左邊震、右轉右邊震。完成一次有震動的轉彎。", "震動後完成轉彎"),
-            ("前方警示", "系統會安排前車突然急煞；快撞上時把手會發出警示震動。跟著前車騎，體驗一次。", "等前車急煞"),
-            ("側後警示", "系統會安排一台機車從後方超車；看後照鏡確認，被超車那一側的把手會震。體驗一次。", "等後方超車"),
+            ("前方警示", "前方會出現一台車。跟到 10 m 內、15 km/h 以上，它就會突然急煞；快撞上時把手會震。", "跟上前車，它會急煞"),
+            ("側後警示", "後方會出現一台機車。騎到 15 km/h 以上它就會貼著超車；看後照鏡，被超那一側的把手會震。", "騎快一點，後方機車會超車"),
             ("試乘完成", "試乘結束。按 Esc 開面板，選「結束試乘，進入正式實驗」。", "試乘完成，請開面板"),
         };
         static readonly string[] ComfortNames = { "車身傾斜，畫面保持水平", "車身和畫面都不傾斜", "車身傾斜，畫面跟著小幅傾斜" };
@@ -88,7 +88,8 @@ namespace AIT.Riding
         int stage;
         bool stageDone, fastSeen;
         float reversed;
-        int turnsBase, cuesBase, leadBase, blindBase;
+        int turnsBase, cuesBase;
+        RideStudyForcedEvents forced;
         // Countdown before any (re)start: the rider grips the handlebar, then the session
         // starts by itself; retries twice a second while the throttle is held or blocks load.
         float countdownEnds = -1, nextStartAttempt;
@@ -112,6 +113,7 @@ namespace AIT.Riding
             BuildCanvas();
             BuildHud();
             BuildCueHud();
+            forced = new RideStudyForcedEvents(session, session.districtMap ? session.districtMap.GetComponentInChildren<DistrictTrafficFlow>() : null);
             if (session.Haptics) session.Haptics.CueShown += OnCueShown;
         }
 
@@ -1079,6 +1081,7 @@ namespace AIT.Riding
 
         void ClosePilot(string reason)
         {
+            forced?.Cancel(reason);
             session.Pilot.Close(reason);
             if (session.Navigation) session.Navigation.Cancel();
             session.ResetToStage(session.StageIndex);
@@ -1154,10 +1157,9 @@ namespace AIT.Riding
             turnsBase = session.Navigation ? session.Navigation.TurnsTaken : 0;
             cuesBase = TurnCues;
             var pilot = session.Pilot;
-            leadBase = pilot.LeadPresented;
-            blindBase = pilot.BlindSpotPresented;
-            pilot.TutorialLead = stage == 5;
-            pilot.TutorialBlind = stage == 6;
+            forced.Cancel("stage_change");
+            if (stage == 5) forced.BeginLead();
+            else if (stage == 6) forced.BeginOvertake();
             session.Emit("study_stage", FormattableString.Invariant(
                 $"participant={participant};stage={stage + 1};name={Stages[stage].name};active_s={pilot.ActiveSeconds:F1}"));
         }
@@ -1167,7 +1169,9 @@ namespace AIT.Riding
         void UpdateStage()
         {
             var pilot = session.Pilot;
-            if (!pilot.Engaged || !pilot.Tutorial || stageDone) return;
+            if (!pilot.Engaged || !pilot.Tutorial) return;
+            if (stage == 5 || stage == 6) forced.Step(Time.deltaTime);
+            if (stageDone) return;
             float speed = session.Model.speed, fast = FastKph / 3.6f;
             bool done = false;
             switch (stage)
@@ -1183,8 +1187,7 @@ namespace AIT.Riding
                     break;
                 case 3: done = session.Navigation && session.Navigation.TurnsTaken > turnsBase; break;
                 case 4: done = TurnCues > cuesBase && session.Navigation && session.Navigation.TurnsTaken > turnsBase; break;
-                case 5: done = pilot.LeadPresented > leadBase; break;
-                case 6: done = pilot.BlindSpotPresented > blindBase; break;
+                case 5: case 6: done = forced.Presented; break;
             }
             if (!done) return;
             stageDone = true;
@@ -1202,7 +1205,8 @@ namespace AIT.Riding
             {
                 nextHud = Time.unscaledTime + .2f;
                 var s = Stages[stage];
-                hudText.text = $"{stage + 1}／{Stages.Length}　{s.name}：{s.hud}" + (stageDone ? "　✓" : "");
+                string task = (stage == 5 || stage == 6) && forced.Status.Length > 0 ? forced.Status : s.hud;
+                hudText.text = $"{stage + 1}／{Stages.Length}　{s.name}：{task}" + (stageDone ? "　✓" : "");
                 hudText.color = stageDone ? new Color(.6f, 1, .7f) : Color.white;
             }
             hudCanvas.enabled = true;
