@@ -43,7 +43,8 @@ namespace AIT.Riding
         RideNavigationDecision upcoming;
         CityTrafficVehicle actor;
         double stagedAt, cruiseAt, nextCheck, currentTime;
-        bool allowBrake, placedThisTurn, rollingIn, dart;
+        bool allowBrake, placedThisTurn, rollingIn, dart, dartHeld;
+        float dartStation, dartUpstream;
         int turnsConsidered, hiddenSites, blockedSites, unmatchedSites, firstSite, feeds;
         float corridorEnd, approachStart, cruise, preferredGap;
         // The rider's recent cruising speed, decaying slowly: a rider who has just turned or
@@ -99,16 +100,31 @@ namespace AIT.Riding
             {
                 if (plan != navigation.Selected) ReleasePace("replanned");
                 else if (corridorEnd - actor.Progress < EventRunout(actor)) ReleasePace("clear_road_used");
-                else if (elapsed - stagedAt >= (allowBrake ? 20 : 5)) ReleasePace("encounter_expired");
+                else if (elapsed - stagedAt >= (allowBrake ? dart ? 30 : 20 : 5)) ReleasePace("encounter_expired");
                 else if (rollingIn && (NearExit(navigation.Selected) || elapsed >= cruiseAt))
                 {
                     actor.SetStudyCruise(cruise);
                     rollingIn = false;
                 }
-                else if (dart && elapsed < stagedAt + 8)
+                else if (dart)
                 {
-                    // A dart keeps its alley pace while it comes out; the rider closes on it at once.
-                    actor.SetStudyCruise(DartPace);
+                    // A held dart goes when the rider, at this moment's speed, will be just able to
+                    // stop short of the junction as the car shows at its mouth. No timing guess.
+                    if (dartHeld)
+                    {
+                        float v = ride.Model.speed;
+                        float riderGap = dartStation - navigation.RouteProgress(ride.Model.position);
+                        float stop = v * PlanarScooterModel.StudyReactionSeconds + v * v / (2 * Mathf.Max(.5f, ride.Settings.brakingDeceleration)) + 3f;
+                        float show = Mathf.Max(.5f, (dartUpstream - 3) / DartPace + .7f);
+                        if (riderGap < 4 || riderGap < v * show + stop - 3) ReleasePace(FormattableString.Invariant($"dart_rider_too_fast;gap_m={riderGap:F1};rider_mps={v:F2}"));
+                        else if (v >= 2.5f && riderGap <= v * show + stop + 2)
+                        {
+                            dartHeld = false;
+                            actor.SetStudyCruise(DartPace);
+                            ride.Emit("hazard_dart_go", FormattableString.Invariant($"junction={approachName};actor={actor.name};gap_m={riderGap:F1};stop_m={stop:F1};rider_mps={v:F2};show_s={show:F2}"));
+                        }
+                    }
+                    else actor.SetStudyCruise(DartPace);
                 }
                 else if (allowBrake && !rollingIn)
                 {
@@ -202,6 +218,7 @@ namespace AIT.Riding
             stagedAt = elapsed;
             rollingIn = rollIn > .2f || curb != null;
             dart = false;
+            dartHeld = false;
             cruiseAt = elapsed + rollIn;
             placedThisTurn = true;
             Emit(turn.junction, "beyond_turn", actor, chosen.Position, elapsed,
@@ -282,10 +299,13 @@ namespace AIT.Riding
                     foreach (float upstream in dartHere ? DartUpstreamSteps : UpstreamSteps)
                     {
                         float start = progress - upstream;
-                        float late = car.StudyTravelSeconds(start, upstream + gap, feedPace) - arrivalTarget;
-                        float error = Mathf.Abs(late);
+                        // A dart is not timed: it is held in the side street and released on the rider's distance,
+                        // so the nearest hidden pose at least 8 m up the street is taken.
+                        if (dartHere && upstream < 8) continue;
+                        float late = dartHere ? 0 : car.StudyTravelSeconds(start, upstream + gap, feedPace) - arrivalTarget;
+                        float error = dartHere ? upstream : Mathf.Abs(late);
                         // Coming out early only widens the gap; a long straight leaves room to close it.
-                        if (error >= bestError || late < earliest || late > latest) continue;
+                        if (error >= bestError || !dartHere && (late < earliest || late > latest)) continue;
                         timed++;
                         car.Sample(start, out var axle, out float yaw, out _);
                         var heading = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
@@ -310,11 +330,14 @@ namespace AIT.Riding
                     allowBrake = true;
                     rollingIn = false;
                     dart = dartHere;
+                    dartHeld = dartHere;
+                    dartStation = station;
+                    dartUpstream = chosenUpstream;
                     cruise = feedPace;
                     stagedAt = elapsed;
                     staged.Add(car);
                     feeds++;
-                    car.StageForStudy(progress - chosenUpstream, feedPace);
+                    car.StageForStudy(progress - chosenUpstream, dartHere ? 0 : feedPace);
                     Physics.SyncTransforms();
                     Emit(decision.junction, dartHere ? "side_street_dart" : "side_street_feed", car, chosenPoint, elapsed,
                         FormattableString.Invariant($"clear_ahead_m={clear:F1};pace_mps={feedPace:F2};gap_m={gap:F1};upstream_m={chosenUpstream:F1};rider_arrival_s={riderArrival:F2}"));
