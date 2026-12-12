@@ -44,8 +44,8 @@ namespace AIT.Riding
             ("倒退", "按住倒退鍵，往後退 2 公尺。", "倒退 2 m"),
             ("手機導航", "照手機畫面的指示騎，完成一個轉彎。", "照手機完成一個轉彎"),
             ("轉向震動", "轉彎前把手會震：左轉左邊震、右轉右邊震。完成一次有震動的轉彎。", "震動後完成轉彎"),
-            ("前方警示", "前方會出現一台車。跟到 10 m 內、15 km/h 以上，它就會突然急煞；快撞上時把手會震。", "跟上前車，它會急煞"),
-            ("側後警示", "後方會出現一台機車。騎到 15 km/h 以上它就會貼著超車；看後照鏡，被超那一側的把手會震。", "騎快一點，後方機車會超車"),
+            ("前方警示", "在車流裡跟著前面的車騎一段。快撞上前車時，把手會震動提醒。", "跟著前車騎"),
+            ("側後警示", "正常騎一段，記得用後照鏡看後方。有車從側後方貼近時，那一側的把手會震動提醒。", "正常騎，留意後照鏡"),
             ("試乘完成", "試乘結束。按 Esc 開面板，選「結束試乘，進入正式實驗」。", "試乘完成，請開面板"),
         };
         static readonly string[] ComfortNames = { "車身傾斜，畫面保持水平", "車身和畫面都不傾斜", "車身傾斜，畫面跟著小幅傾斜" };
@@ -96,12 +96,16 @@ namespace AIT.Riding
         bool countdownNavigation;
         string countdownTitle = "", countdownNote = "";
         Canvas hudCanvas;
+        // Helper-only strip on the PC window (screen-space overlays never reach the headset):
+        // what the forced encounter is waiting for, rider speed, run progress.
+        Canvas helperCanvas;
+        Text helperText;
         // Visual stand-in for haptic cues (no handlebar attached): left / front / right slots.
         Canvas cueCanvas;
         readonly Text[] cueSlots = new Text[3];
         readonly float[] cueUntil = new float[3];
         Text hudText;
-        float nextHud;
+        float nextHud, nextHelper;
 
         public bool IsOpen { get; private set; }
         bool InSettings => page >= Page.Settings;
@@ -113,6 +117,7 @@ namespace AIT.Riding
             BuildCanvas();
             BuildHud();
             BuildCueHud();
+            BuildHelperHud();
             forced = new RideStudyForcedEvents(session, session.districtMap ? session.districtMap.GetComponentInChildren<DistrictTrafficFlow>() : null);
             if (session.Haptics) session.Haptics.CueShown += OnCueShown;
         }
@@ -341,6 +346,7 @@ namespace AIT.Riding
             if (session.Running) UpdateStage();
             UpdateHud();
             UpdateCueHud();
+            UpdateHelperHud();
             var keyboard = Keyboard.current;
             if (keyboard == null) return;
             bool escape = keyboard.escapeKey.wasPressedThisFrame;
@@ -1195,6 +1201,47 @@ namespace AIT.Riding
                 $"participant={participant};stage={stage + 1};name={Stages[stage].name};active_s={pilot.ActiveSeconds:F1}"));
         }
 
+        void BuildHelperHud()
+        {
+            var size = new Vector2(1400, 40);
+            var root = Rect("Helper strip (PC window only)", null, Vector2.zero, size);
+            helperCanvas = root.gameObject.AddComponent<Canvas>();
+            helperCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            helperCanvas.sortingOrder = 60;
+            var scaler = root.gameObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1440, 810);
+            scaler.matchWidthOrHeight = .5f;
+            var strip = Rect("Strip", root, Vector2.zero, size);
+            strip.anchorMin = strip.anchorMax = new Vector2(.5f, 1);
+            strip.pivot = new Vector2(.5f, 1);
+            strip.anchoredPosition = new Vector2(0, -4);
+            var back = strip.gameObject.AddComponent<Image>();
+            back.color = new Color(.1f, .08f, .02f, .9f);
+            back.raycastTarget = false;
+            helperText = Label(strip, "", Vector2.zero, size - new Vector2(20, 6), 19);
+            helperText.color = new Color(1, .85f, .45f);
+            helperCanvas.enabled = false;
+        }
+
+        void UpdateHelperHud()
+        {
+            if (!helperCanvas || Time.unscaledTime < nextHelper) return;
+            nextHelper = Time.unscaledTime + .2f;
+            var pilot = session.Pilot;
+            string text = "";
+            if (pilot.Engaged && pilot.Tutorial)
+            {
+                var s = Stages[stage];
+                text = $"操作者資訊（受試者看不到）　關卡 {stage + 1} {s.name}{(stageDone ? " ✓" : "")}　速度 {session.Model.speed * 3.6f:0} km/h";
+                if ((stage == 5 || stage == 6) && forced.Status.Length > 0) text += "　|　" + forced.Status;
+            }
+            else if (pilot.Engaged && condition >= 0)
+                text = $"操作者資訊（受試者看不到）　{Conditions[condition].label}　{RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}　事件 {pilot.Presented}　速度 {session.Model.speed * 3.6f:0} km/h";
+            helperText.text = text;
+            helperCanvas.enabled = text.Length > 0;
+        }
+
         void UpdateHud()
         {
             if (!hudCanvas) return;
@@ -1205,8 +1252,7 @@ namespace AIT.Riding
             {
                 nextHud = Time.unscaledTime + .2f;
                 var s = Stages[stage];
-                string task = (stage == 5 || stage == 6) && forced.Status.Length > 0 ? forced.Status : s.hud;
-                hudText.text = $"{stage + 1}／{Stages.Length}　{s.name}：{task}" + (stageDone ? "　✓" : "");
+                hudText.text = $"{stage + 1}／{Stages.Length}　{s.name}：{s.hud}" + (stageDone ? "　✓" : "");
                 hudText.color = stageDone ? new Color(.6f, 1, .7f) : Color.white;
             }
             hudCanvas.enabled = true;
@@ -1234,6 +1280,7 @@ namespace AIT.Riding
             if (canvas) Destroy(canvas.gameObject);
             if (hudCanvas) Destroy(hudCanvas.gameObject);
             if (cueCanvas) Destroy(cueCanvas.gameObject);
+            if (helperCanvas) Destroy(helperCanvas.gameObject);
             if (session && session.Haptics) session.Haptics.CueShown -= OnCueShown;
             if (overlayMaterial) Destroy(overlayMaterial);
             if (font) Destroy(font);
