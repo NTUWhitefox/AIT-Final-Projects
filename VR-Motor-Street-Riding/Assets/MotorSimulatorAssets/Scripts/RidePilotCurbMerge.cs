@@ -448,6 +448,8 @@ namespace AIT.Riding
             nextDeparture = elapsed + 5;
         }
 
+        internal bool Owns(Component actor) => active != null && active.Vehicle && actor == active.Vehicle;
+
         internal void Contact(CityTrafficVehicle vehicle, double elapsed)
         {
             if (active != null && vehicle && active.Vehicle == vehicle) Interrupt(active, "contact", elapsed);

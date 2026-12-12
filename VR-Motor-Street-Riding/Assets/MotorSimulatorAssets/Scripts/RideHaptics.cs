@@ -68,6 +68,9 @@ namespace AIT.Riding
         public bool Busy => active.HasValue && Time.realtimeSinceStartup < activeUntil;
         // Cues actually written to the handlebar, per kind (tutorial stages wait on these).
         readonly int[] sent = new int[5];
+        readonly float[] lastSentAt = { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity };
+        // Seconds since this cue last reached the rider (vibration or on-screen stand-in); +∞ if never.
+        public float SecondsSince(RideHapticCue cue) => Time.realtimeSinceStartup - lastSentAt[(int)cue];
         public int Sent(RideHapticCue cue) => sent[(int)cue];
         public bool PortOpen => session.input.HasPico && session.input.Pico.PortOpen;
 
@@ -92,7 +95,7 @@ namespace AIT.Riding
             if (visual) CueShown?.Invoke(cue);
             if (!PortOpen)
             {
-                if (visual) sent[(int)cue]++;
+                if (visual) { sent[(int)cue]++; lastSentAt[(int)cue] = Time.realtimeSinceStartup; }
                 return Log(id, cue, visual ? "visual_only" : "no_port", reason);
             }
             if (!force && Busy && Priority(cue) < Priority(active.Value))
@@ -118,6 +121,7 @@ namespace AIT.Riding
             string preempted = Busy ? $"preempted={activeId}:{active}" : "";
             if (!session.input.Pico.QueueLine(Command(cue))) return Log(id, cue, "no_port", reason);
             sent[(int)cue]++;
+            lastSentAt[(int)cue] = Time.realtimeSinceStartup;
             active = cue;
             activeId = id;
             activeUntil = Time.realtimeSinceStartup + Duration(cue) + DoneSlackSeconds;

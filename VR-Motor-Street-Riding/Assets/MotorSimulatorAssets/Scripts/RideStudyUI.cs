@@ -37,6 +37,7 @@ namespace AIT.Riding
             ("4 自由騎行＋緊急警示", false, false, true),
             ("5 手機導航＋轉向＋警示", true, true, true),
         };
+        static readonly string[] ConditionKeys = { "free", "phone", "phone_turn", "free_alert", "phone_turn_alert" };
         static readonly (string name, string task, string hud)[] Stages =
         {
             ("油門", "輕催油門，把速度催到 15 km/h。", "催到 15 km/h"),
@@ -91,6 +92,10 @@ namespace AIT.Riding
         int turnsBase, cuesBase, frontBase, blindBase;
         float stageRideSeconds; // riding time in the current stage, for the silent fallback
         RideStudyForcedEvents forced;
+        RideStudyRunLog runLog;
+        // For the telemetry: who is riding, and which practice stage (1–8, 0 outside practice).
+        internal int Participant => participant;
+        internal int PracticeStage => session && session.Pilot.Engaged && session.Pilot.Tutorial ? stage + 1 : 0;
         // Countdown before any (re)start: the rider grips the handlebar, then the session
         // starts by itself; retries twice a second while the throttle is held or blocks load.
         float countdownEnds = -1, nextStartAttempt;
@@ -121,6 +126,7 @@ namespace AIT.Riding
             BuildHelperHud();
             forced = new RideStudyForcedEvents(session, session.districtMap ? session.districtMap.GetComponentInChildren<DistrictTrafficFlow>() : null);
             if (session.Haptics) session.Haptics.CueShown += OnCueShown;
+            runLog = new RideStudyRunLog(session);
         }
 
         void Start()
@@ -321,6 +327,7 @@ namespace AIT.Riding
                     completed[condition]++;
                     session.Emit("study_run_complete", FormattableString.Invariant(
                         $"participant={participant};condition={condition + 1};completed={completed[condition]}"));
+                    runLog.End("complete");
                 }
             }
             else if (pilot.Engaged) page = Page.Run;
@@ -345,6 +352,7 @@ namespace AIT.Riding
         void Update()
         {
             if (session.Running) UpdateStage();
+            runLog?.Step(Time.deltaTime);
             UpdateHud();
             UpdateCueHud();
             UpdateHelperHud();
@@ -501,6 +509,17 @@ namespace AIT.Riding
             AddRow(() => "正式實驗（條件 1–5）", activate: () => ChangePage(Page.Conditions));
             AddRow(() => "設定（把手校正、導航、震動、畫面、速度、存檔）", activate: () => ChangePage(Page.Settings));
             AddRow(() => "受試者坐好、戴好頭盔後再開始。開始前請確認下方狀態：把手已連接、頭盔追蹤中。", lines: 2);
+            AddRow(() => "打開紀錄資料夾（在電腦螢幕上開啟）", activate: OpenRecordFolder);
+        }
+
+        // The session folder (telemetry, events, actors, runs) in Explorer on the PC.
+        void OpenRecordFolder()
+        {
+            var directory = session.telemetry ? session.telemetry.OutputDirectory : null;
+            if (string.IsNullOrEmpty(directory)) { message = "紀錄沒有啟動，請關掉程式重開。"; Rebuild(); return; }
+            Application.OpenURL("file:///" + directory.Replace("\\", "/"));
+            message = "已在電腦上開啟：" + directory;
+            Rebuild();
         }
 
         void BuildPractice()
@@ -571,6 +590,7 @@ namespace AIT.Riding
             {
                 session.Emit("study_run_abort", FormattableString.Invariant(
                     $"participant={participant};condition={condition + 1};active_s={pilot.ActiveSeconds:F1}"));
+                runLog.End("aborted");
                 ClosePilot("operator_end");
                 ChangePage(Page.Conditions);
             });
@@ -1035,6 +1055,7 @@ namespace AIT.Riding
             message = "";
             SetStage(0);
             session.Emit("study_practice_start", $"participant={participant}");
+            runLog.Begin(participant, 0, "practice", 1, true, true, true);
             // Shown paused first: the helper can set eye height and comfort, then 開始騎行.
             ChangePage(Page.Practice);
         }
@@ -1043,6 +1064,7 @@ namespace AIT.Riding
         {
             session.Emit("study_practice_end", FormattableString.Invariant(
                 $"participant={participant};stage={stage + 1};active_s={session.Pilot.ActiveSeconds:F1}"));
+            runLog.End("practice_end");
             ClosePilot("practice_end");
             ChangePage(Page.Welcome);
         }
@@ -1071,6 +1093,7 @@ namespace AIT.Riding
             message = "";
             session.Emit("formal_condition", FormattableString.Invariant(
                 $"condition={index + 1};participant={participant};phone={c.phone};haptic_turn={c.turn};haptic_alert={c.alert};limit_s={formalSeconds};source=study"));
+            runLog.Begin(participant, index + 1, ConditionKeys[index], completed[index] + 1, c.phone, c.turn, c.alert);
             page = Page.Run;
             BeginCountdown(FormalCountdown, c.phone, c.label, "請雙手握住把手，放開油門。\n倒數結束後自動開始。");
         }
@@ -1088,6 +1111,7 @@ namespace AIT.Riding
 
         void ClosePilot(string reason)
         {
+            runLog?.End("closed_" + reason); // no-op when the run was already summarised
             forced?.Cancel(reason);
             session.Pilot.Close(reason);
             if (session.Navigation) session.Navigation.Cancel();
@@ -1248,7 +1272,10 @@ namespace AIT.Riding
                 else if (stage == 6) text += $"　側後警示 {BlindCues - blindBase} 次" + (forced.Status.Length > 0 ? "　|　" + forced.Status : "");
             }
             else if (pilot.Engaged && condition >= 0)
-                text = $"操作者資訊（受試者看不到）　{Conditions[condition].label}　{RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}　事件 {pilot.Presented}　速度 {session.Model.speed * 3.6f:0} km/h";
+                text = $"操作者資訊（受試者看不到）　{Conditions[condition].label}　{RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}　事件 {pilot.Presented}　碰撞 {runLog.Collisions}　錯轉 {runLog.WrongTurns}/{runLog.Decisions} 路口　速度 {session.Model.speed * 3.6f:0} km/h";
+            var telemetry = session.telemetry;
+            if (!telemetry || !string.IsNullOrEmpty(telemetry.Error))
+                text = "⚠ 紀錄已停止（" + (telemetry ? telemetry.Error : "沒有紀錄元件") + "）：請記下時間，關掉程式重開。" + (text.Length > 0 ? "　" + text : "");
             helperText.text = text;
             helperCanvas.enabled = text.Length > 0;
         }
@@ -1293,6 +1320,7 @@ namespace AIT.Riding
             if (cueCanvas) Destroy(cueCanvas.gameObject);
             if (helperCanvas) Destroy(helperCanvas.gameObject);
             if (session && session.Haptics) session.Haptics.CueShown -= OnCueShown;
+            runLog?.Dispose();
             if (overlayMaterial) Destroy(overlayMaterial);
             if (font) Destroy(font);
         }

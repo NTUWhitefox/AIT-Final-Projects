@@ -30,6 +30,8 @@ namespace AIT.Riding
         public void OpenMenu() { if (StudyUI) StudyUI.Open(); else if (SetupUI) SetupUI.Open(); }
         // Handlebar vibration cues (Pico PAT patterns); see RideHaptics.Cue.
         public RideHaptics Haptics { get; private set; }
+        internal RideHapticTriggers Triggers { get; private set; }
+        internal int VehicleContacts { get; private set; }
         public RideNavigationTrial Navigation { get; private set; }
         public RideHazardEvents Hazards { get; private set; }
         internal RideExperimentPilot Pilot { get; private set; }
@@ -76,7 +78,8 @@ namespace AIT.Riding
             SetupUI.Dormant = RideLaunchRequest.Study;
             Haptics = gameObject.AddComponent<RideHaptics>();
             Haptics.Configure(this);
-            gameObject.AddComponent<RideHapticTriggers>().Configure(this);
+            Triggers = gameObject.AddComponent<RideHapticTriggers>();
+            Triggers.Configure(this);
             if (districtMap && districtMap.mapTexture && Display.Mode == RideDisplayMode.Desktop) districtMap.Configure(this);
             Navigation = GetComponent<RideNavigationTrial>();
             if (Navigation) Navigation.Configure(this);
@@ -208,12 +211,38 @@ namespace AIT.Riding
                 obstacle.GetComponentInParent<CityPedestrian>();
             if ((!isVehicle && !isPedestrian) || !contacts.Begin(obstacle)) return;
             ObstacleContacts++;
+            if (isVehicle) VehicleContacts++;
             LastContactAt = Time.unscaledTime;
             string actor = vehicle ? vehicle.name : parked ? parked.name : hazard ? hazard.name : obstacle.name;
-            Emit("contact", FormattableString.Invariant($"count={ObstacleContacts};kind={(isVehicle ? "vehicle" : "pedestrian")};actor={actor};speed_mps={Mathf.Abs(Model.speed):F2};active_s={Pilot.ActiveSeconds:F3}"));
+            Component owner = hazard ? hazard : vehicle ? vehicle : parked ? parked : obstacle;
+            Emit("contact", FormattableString.Invariant($"count={ObstacleContacts};kind={(isVehicle ? "vehicle" : "pedestrian")};actor={actor};speed_mps={Mathf.Abs(Model.speed):F2};active_s={Pilot.ActiveSeconds:F3}") + ContactDetail(obstacle, owner, parked));
             if (Hazards) Hazards.NotifyContact(hazard);
             Pilot.CornerContact(hazard);
             Pilot.Contact(vehicle);
+        }
+
+        // Context for the collision log: where, how fast relative to the other road user, from
+        // which side, what the rider was doing, whether a scheduled event caused it, and how
+        // long before it each warning last reached the rider.
+        string ContactDetail(Collider obstacle, Component owner, RideParkedVehicle parked)
+        {
+            var forward = Model.Forward;
+            var right = CityRoadNetwork.Right(forward);
+            var point = obstacle.bounds.ClosestPoint(Model.position);
+            var offset = point - Model.position;
+            offset.y = 0;
+            float bearing = offset.sqrMagnitude > .0001f ? Vector3.SignedAngle(forward, offset, Vector3.up) : 0;
+            string side = Mathf.Abs(bearing) <= 45 ? "front" : Mathf.Abs(bearing) >= 135 ? "rear" : bearing > 0 ? "right" : "left";
+            var otherVelocity = Triggers ? Triggers.VelocityOf(owner) : Vector2.zero;
+            var riderVelocity = new Vector2(forward.x, forward.z) * Model.speed;
+            var direction = new Vector2(offset.x, offset.z);
+            float closing = direction.sqrMagnitude > .0001f ? Vector2.Dot(riderVelocity - otherVelocity, direction.normalized) : (riderVelocity - otherVelocity).magnitude;
+            string scheduled = parked && parked.name.Contains("study pass-by") ? "practice_pass_by" : Pilot.EventOf(owner);
+            string Since(RideHapticCue cue) { float s = Haptics ? Haptics.SecondsSince(cue) : float.PositiveInfinity; return float.IsInfinity(s) ? "na" : s.ToString("F2", System.Globalization.CultureInfo.InvariantCulture); }
+            float blind = Mathf.Min(Haptics ? Haptics.SecondsSince(RideHapticCue.BlindSpotLeft) : float.PositiveInfinity, Haptics ? Haptics.SecondsSince(RideHapticCue.BlindSpotRight) : float.PositiveInfinity);
+            var input = CurrentInput;
+            return FormattableString.Invariant(
+                $";condition={(Pilot.Engaged ? Pilot.Condition : -1)};x={Model.position.x:F2};z={Model.position.z:F2};yaw_deg={Model.yaw:F1};rider_mps={Model.speed:F2};other_mps={otherVelocity.magnitude:F2};closing_mps={closing:F2};bearing_deg={bearing:F0};side={side};steering={input.steering:F2};throttle={input.throttle:F2};brake={input.brake:F2};scheduled_event={scheduled};since_front_cue_s={Since(RideHapticCue.FrontObstacle)};since_rear_cue_s={(float.IsInfinity(blind) ? "na" : blind.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))}");
         }
 
         internal static float FixedRenderFraction =>
@@ -317,7 +346,7 @@ namespace AIT.Riding
         {
             if (Running || course.stages == null || course.stages.Length == 0) return;
             Pilot.Close("stage_reset");
-            ObstacleContacts = 0;
+            ObstacleContacts = VehicleContacts = 0;
             if (Navigation) Navigation.Cancel();
             StageIndex = Mathf.Clamp(index, 0, course.stages.Length - 1);
             var stage = course.stages[StageIndex];

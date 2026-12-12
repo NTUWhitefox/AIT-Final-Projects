@@ -32,6 +32,14 @@ namespace AIT.Riding
         public int expectedExit, turn; // -1 left, 0 straight, +1 right
         public RideNavigationExit[] exits;
         internal int junctionIndex, outgoingLane, outgoingIndex;
+        // Turn cues played for this decision (RideHapticTriggers), for the decision log.
+        internal int cueCount;
+        internal float cueFirstAt = -1, cueFirstMetres;
+        internal string cueFirstStatus = "";
+        internal void NoteCue(float metres, string status)
+        {
+            if (cueCount++ == 0) { cueFirstAt = Time.time; cueFirstMetres = metres; cueFirstStatus = status; }
+        }
         internal float outgoingStart;
     }
 
@@ -59,6 +67,10 @@ namespace AIT.Riding
         float planningStarted;
         int nextDecision;
         int pendingWrongExit = -1;
+        // Rider heading on the way into the next junction (8–30 m before it), to name the turn
+        // actually taken there (left / right / straight / U) in the decision log.
+        RideNavigationDecision approachFor;
+        float approachYaw;
         Vector3 previousPosition;
         RideNavigationExit finishGate;
         string pilotRouteId;
@@ -273,6 +285,8 @@ namespace AIT.Riding
             if (nextDecision < decisions.Length)
             {
                 var decision = decisions[nextDecision];
+                float toJunction = decision.distance - RouteProgress(current);
+                if (toJunction > 8 && toJunction < 30) { approachFor = decision; approachYaw = session.Model.yaw; }
                 if (pendingWrongExit >= 0)
                 {
                     var exit = decision.exits[pendingWrongExit];
@@ -364,7 +378,30 @@ namespace AIT.Riding
             bool counted = decision.turn != 0 || !correct;
             if (counted) TurnsTaken++;
             if (!correct) WrongTurns++;
-            session.Emit("navigation_decision", $"{RunInfo}, junction={decision.junction}, expected={decision.exits[decision.expectedExit].road}, exit={decision.exits[exit].road}, correct={correct}, counted_turn={counted}, {ScoreInfo}");
+            // Turn actually taken, relative to the approach heading: -1 left, 0 straight, +1 right, 2 U-turn.
+            var approach = approachFor == decision ? Quaternion.Euler(0, approachYaw, 0) * Vector3.forward : ApproachFromExpected(decision);
+            var outgoing = decision.exits[exit].direction;
+            float along = Vector3.Dot(outgoing, approach), across = Vector3.Dot(outgoing, CityRoadNetwork.Right(approach));
+            int chosen = along > .7f ? 0 : along < -.7f ? 2 : across > 0 ? 1 : -1;
+            string error = correct ? "none"
+                : chosen == 2 ? "u_turn"
+                : decision.turn != 0 && chosen == 0 ? "missed_turn"
+                : decision.turn != 0 && chosen == -decision.turn ? "wrong_side"
+                : decision.turn == 0 ? "turned_instead_of_straight"
+                : "wrong_exit_same_side";
+            var model = session.Model;
+            string cue = decision.cueCount == 0 ? "cue_count=0"
+                : FormattableString.Invariant($"cue_count={decision.cueCount}, cue_first_m={decision.cueFirstMetres:F1}, cue_first_s_before={Time.time - decision.cueFirstAt:F2}, cue_first_status={decision.cueFirstStatus}");
+            session.Emit("navigation_decision", $"{RunInfo}, junction={decision.junction}, expected={decision.exits[decision.expectedExit].road}, exit={decision.exits[exit].road}, correct={correct}, counted_turn={counted}, " +
+                FormattableString.Invariant($"expected_turn={decision.turn}, chosen_turn={chosen}, error_type={error}, phone_guidance={PhoneGuidanceActive}, rider_mps={model.speed:F2}, x={model.position.x:F1}, z={model.position.z:F1}, active_s={session.Pilot.ActiveSeconds:F2}, ") +
+                $"{cue}, {ScoreInfo}");
+        }
+
+        // Approach direction implied by the expected exit and its turn (orthogonal junctions).
+        static Vector3 ApproachFromExpected(RideNavigationDecision decision)
+        {
+            var outgoing = decision.exits[decision.expectedExit].direction;
+            return decision.turn > 0 ? -CityRoadNetwork.Right(outgoing) : decision.turn < 0 ? CityRoadNetwork.Right(outgoing) : outgoing;
         }
 
         void Replan(RideNavigationDecision decision, int exit, Vector3 position)

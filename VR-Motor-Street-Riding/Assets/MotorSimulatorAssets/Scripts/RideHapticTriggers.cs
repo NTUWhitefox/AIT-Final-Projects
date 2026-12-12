@@ -8,9 +8,14 @@ namespace AIT.Riding
     // study event system: like an on-board sensor it only reads the poses of road
     // users in the scene (traffic, parked vehicles, pedestrians, and any other actor
     // with a body) and estimates their motion from successive positions.
-    //   Front   : a MOVING road user (>= FrontMinTargetSpeed) whose predicted time to contact along
-    //             the rider's current arc < hapticFrontTtcSeconds. Parked/stopped vehicles and
-    //             standing pedestrians are not warned about; walls are never targets.
+    //   Front   : a MOVING road user (>= FrontMinTargetSpeed) whose predicted time to contact
+    //             < hapticFrontTtcSeconds, on two scans in a row. The rider's path is the current
+    //             heading with the smoothed turn rate fading out (TurnFadeSeconds), cut where it
+    //             leaves the carriageway. Not warned about: parked/stopped vehicles, standing
+    //             pedestrians, pedestrians still off the carriageway at contact (sidewalk),
+    //             oncoming vehicles outside the rider's line (own lane); walls are never targets.
+    //             Before 2026-12-13 the path held the instantaneous turn rate for the whole
+    //             horizon, so short steering taps swept it across oncoming lanes and sidewalks.
     //   Turn    : from hapticTurnCueMetres before the next route turn, repeated every
     //             TurnRepeatSeconds until that turn is taken (or the route is replanned).
     //   Rear-side: a vehicle overtaking the rider (same direction, closing >= BlindMinClosing)
@@ -26,6 +31,13 @@ namespace AIT.Riding
         const float BlindMinRiderSpeed = 2, BlindMinVehicleSpeed = 1.5f, BlindSameDirection = .7f, BlindCooldown = 2.5f, BlindRearmHold = .5f;
         const float BlindMinClosing = 1;        // m/s faster than the rider along its heading
         const float FrontMinTargetSpeed = .5f;  // m/s; slower targets count as stationary
+        const float YawRateSmoothing = .3f;     // s, low-pass of the rider's turn rate
+        const float TurnFadeSeconds = .6f;      // s, how fast the predicted turn straightens out
+        const float MaxPathYawRate = .8f;       // rad/s, cap on the predicted turn rate
+        const int PathRoadCheckSteps = 4;       // carriageway check every 0.2 s of path
+        const int FrontConfirmScans = 2;
+        const float OncomingCos = .5f;          // heading within 60° of opposite
+        const float OncomingCorridor = .6f;     // m of lateral clearance that keeps it in its own lane
         const float TurnRepeatSeconds = 1.2f, TurnGiveUpMetres = -15;
 
         sealed class Target
@@ -37,10 +49,37 @@ namespace AIT.Riding
             public string label;
             public bool tracked;
             public Vector2 centre, velocity;
+            public float yaw, gap;
             public bool frontWarned;
+            public int frontHits;
             public float frontClearSince = -1;
             public int blindSide;
             public float blindOutsideSince = -1;
+        }
+
+        // Read-outs for the telemetry (updated every scan while the ride runs).
+        internal float FrontTtc { get; private set; } = float.PositiveInfinity;   // filtered, up to the horizon + margin
+        internal string FrontTarget { get; private set; } = "";
+        internal float LeadGap { get; private set; } = float.PositiveInfinity;    // body gap to the vehicle ahead in the rider's line
+        internal float LeadSpeed { get; private set; }                            // its speed along the rider's heading
+        internal float NearestVehicle { get; private set; } = float.PositiveInfinity;
+        internal float NearestPedestrian { get; private set; } = float.PositiveInfinity;
+
+        // Estimated ground velocity of the road user a collider belongs to (zero if not tracked).
+        internal Vector2 VelocityOf(Component part)
+        {
+            if (!part) return Vector2.zero;
+            foreach (var pair in targets)
+                if (pair.Key && pair.Value.tracked && (part.transform == pair.Key || part.transform.IsChildOf(pair.Key))) return pair.Value.velocity;
+            return Vector2.zero;
+        }
+
+        // Tracked road users near a point, for the per-ride actor log.
+        internal void ForEachNear(Vector2 point, float radius, Action<string, bool, Vector2, Vector2, float, float> visit)
+        {
+            foreach (var target in targets.Values)
+                if (target.tracked && (target.centre - point).sqrMagnitude <= radius * radius)
+                    visit(target.label, target.vehicle, target.centre, target.velocity, target.yaw, target.gap);
         }
 
         RideTestSession session;
@@ -53,6 +92,9 @@ namespace AIT.Riding
         RideNavigationDecision lastTurn;
         float lastTurnCue = float.NegativeInfinity;
         int turnRepeats;
+        float smoothYawRate;
+        Vector2[] pathPosition = Array.Empty<Vector2>(), pathHeading = Array.Empty<Vector2>();
+        int pathSteps;
 
         public void Configure(RideTestSession owner) => session = owner;
 
@@ -96,8 +138,9 @@ namespace AIT.Riding
             else turnRepeats = 0;
             lastTurn = decision;
             lastTurnCue = now;
-            session.Haptics.Cue(cue, FormattableString.Invariant(
+            string status = session.Haptics.Cue(cue, FormattableString.Invariant(
                 $"nav_turn;junction={decision.junction};metres={metres:F1};set_m={session.Settings.hapticTurnCueMetres:F0};repeat={turnRepeats}"));
+            if (status != "disabled") decision.NoteCue(metres, status); // read back when the junction is scored
         }
 
         // ---- Front and rear-side, from the poses of road users ----
@@ -112,38 +155,74 @@ namespace AIT.Riding
             float speed = Mathf.Max(0, model.speed);
             float horizon = settings.hapticFrontTtcSeconds;
 
+            // One predicted rider path per scan, shared by every target.
+            smoothYawRate = dt > 0 ? Mathf.Lerp(smoothYawRate, model.yawRate, 1 - Mathf.Exp(-dt / YawRateSmoothing)) : model.yawRate;
+            BuildPath(rider, yaw, speed, Mathf.Clamp(smoothYawRate, -MaxPathYawRate, MaxPathYawRate), horizon + FrontRearmMargin);
+
             Target nearest = null;
-            float nearestTtc = float.PositiveInfinity;
+            float nearestTtc = float.PositiveInfinity, monitorTtc = float.PositiveInfinity;
+            string monitorTarget = "";
+            float leadGap = float.PositiveInfinity, leadSpeed = 0, vehicleGap = float.PositiveInfinity, pedestrianGap = float.PositiveInfinity;
             threatened.Clear();
             foreach (var target in targets.Values)
             {
-                if (!target.root || !target.root.gameObject.activeInHierarchy) { target.tracked = false; continue; }
+                if (!target.root || !target.root.gameObject.activeInHierarchy) { target.tracked = false; target.frontHits = 0; continue; }
                 Pose(target, out var centre, out var axisForward, out var axisRight, out var half);
                 var velocity = target.tracked && dt > 0 ? (centre - target.centre) / dt : Vector2.zero;
                 if (velocity.sqrMagnitude > 40 * 40) velocity = Vector2.zero; // teleport / respawn
                 target.velocity = target.tracked ? Vector2.Lerp(target.velocity, velocity, .5f) : Vector2.zero;
                 target.centre = centre;
                 target.tracked = true;
+                target.yaw = target.box ? Mathf.Atan2(axisForward.x, axisForward.y) * Mathf.Rad2Deg : 0;
 
-                // Front: simulate both along their current motion up to the warning horizon.
+                // Surroundings for the log: body gap, and the vehicle directly ahead in the rider's line.
+                float gap = BodyGap(target, rider, centre, axisForward, axisRight, half);
+                target.gap = gap;
+                if (target.vehicle) vehicleGap = Mathf.Min(vehicleGap, gap);
+                else pedestrianGap = Mathf.Min(pedestrianGap, gap);
+                if (target.vehicle)
+                {
+                    var offset = centre - rider;
+                    float lon = Vector2.Dot(offset, forward);
+                    float lateralGap = Mathf.Abs(Vector2.Dot(offset, right)) - Extent(target, axisForward, axisRight, half, right);
+                    if (lon > 0 && lateralGap < RiderRadius && gap < leadGap) { leadGap = gap; leadSpeed = Vector2.Dot(target.velocity, forward); }
+                }
+
+                // Front: the rider along the predicted path, the target along its current motion.
                 float ttc = float.PositiveInfinity;
                 float reach = (speed + target.velocity.magnitude) * horizon + 8;
-                if (speed >= MinRiderSpeed && target.velocity.magnitude >= FrontMinTargetSpeed && (centre - rider).sqrMagnitude <= reach * reach)
-                    ttc = TimeToContact(target, rider, yaw, speed, model.yawRate, centre, axisForward, axisRight, half, horizon + FrontRearmMargin);
+                if (speed >= MinRiderSpeed && target.velocity.magnitude >= FrontMinTargetSpeed && (centre - rider).sqrMagnitude <= reach * reach &&
+                    !OncomingInOwnLane(target, rider, forward, right, centre, axisForward, axisRight, half))
+                    ttc = TimeToContact(target, centre, axisForward, axisRight, half);
+                if (ttc < monitorTtc) { monitorTtc = ttc; monitorTarget = target.label; }
                 if (ttc < horizon)
                 {
                     target.frontClearSince = -1;
-                    if (!target.frontWarned) threatened.Add(target);
-                    if (ttc < nearestTtc) { nearestTtc = ttc; nearest = target; }
+                    // Seen on two scans in a row: one noisy velocity estimate is not a threat.
+                    if (++target.frontHits >= FrontConfirmScans)
+                    {
+                        if (!target.frontWarned) threatened.Add(target);
+                        if (ttc < nearestTtc) { nearestTtc = ttc; nearest = target; }
+                    }
                 }
-                else if (ttc >= horizon + FrontRearmMargin || float.IsPositiveInfinity(ttc))
+                else
                 {
-                    if (target.frontClearSince < 0) target.frontClearSince = now;
-                    else if (now - target.frontClearSince >= FrontRearmHold) target.frontWarned = false;
+                    target.frontHits = 0;
+                    if (ttc >= horizon + FrontRearmMargin || float.IsPositiveInfinity(ttc))
+                    {
+                        if (target.frontClearSince < 0) target.frontClearSince = now;
+                        else if (now - target.frontClearSince >= FrontRearmHold) target.frontWarned = false;
+                    }
                 }
 
                 BlindSpot(target, now, rider, forward, right, speed, centre, axisForward, axisRight, half, settings);
             }
+            FrontTtc = monitorTtc;
+            FrontTarget = monitorTarget;
+            LeadGap = leadGap;
+            LeadSpeed = leadSpeed;
+            NearestVehicle = vehicleGap;
+            NearestPedestrian = pedestrianGap;
 
             if (threatened.Count > 0 && now - lastFrontCue >= FrontCooldown && nearest != null)
             {
@@ -151,10 +230,79 @@ namespace AIT.Riding
                 foreach (var target in threatened) target.frontWarned = true;
                 nearest.frontWarned = true;
                 lastFrontCue = now;
-                float distance = (nearest.centre - rider).magnitude;
+                var offset = nearest.centre - rider;
+                float heading = nearest.velocity.sqrMagnitude > .01f ? Vector2.SignedAngle(nearest.velocity, forward) : 0;
                 session.Haptics.Cue(RideHapticCue.FrontObstacle, FormattableString.Invariant(
-                    $"ttc;target={nearest.label};ttc_s={nearestTtc:F2};set_s={horizon:F2};centre_m={distance:F1};rider_mps={speed:F2};target_mps={nearest.velocity.magnitude:F2};count={threatened.Count}"));
+                    $"ttc;target={nearest.label};kind={(nearest.vehicle ? "vehicle" : "pedestrian")};ttc_s={nearestTtc:F2};set_s={horizon:F2};centre_m={offset.magnitude:F1};gap_m={nearest.gap:F1};lon_m={Vector2.Dot(offset, forward):F1};lat_m={Vector2.Dot(offset, right):F1};rider_mps={speed:F2};target_mps={nearest.velocity.magnitude:F2};target_heading_deg={heading:F0};yaw_rate={model.yawRate:F2};path_yaw_rate={smoothYawRate:F2};path_s={pathSteps * SimStep:F2};count={threatened.Count}"));
             }
+        }
+
+        // An oncoming vehicle beside the rider's line passes in its own lane; only one already in
+        // the rider's line (head-on) is a front threat. A swerve into it is caught once it is.
+        static bool OncomingInOwnLane(Target target, Vector2 rider, Vector2 forward, Vector2 right,
+            Vector2 centre, Vector2 axisForward, Vector2 axisRight, Vector2 half)
+        {
+            if (!target.vehicle) return false;
+            float speed = target.velocity.magnitude;
+            if (speed < FrontMinTargetSpeed || Vector2.Dot(target.velocity / speed, forward) > -OncomingCos) return false;
+            float lateralGap = Mathf.Abs(Vector2.Dot(centre - rider, right)) - Extent(target, axisForward, axisRight, half, right);
+            return lateralGap > OncomingCorridor;
+        }
+
+        static float Extent(Target target, Vector2 axisForward, Vector2 axisRight, Vector2 half, Vector2 direction) => target.box
+            ? half.x * Mathf.Abs(Vector2.Dot(axisRight, direction)) + half.y * Mathf.Abs(Vector2.Dot(axisForward, direction))
+            : target.radius;
+
+        static float BodyGap(Target target, Vector2 point, Vector2 centre, Vector2 axisForward, Vector2 axisRight, Vector2 half)
+        {
+            if (!target.box) return Mathf.Max(0, (point - centre).magnitude - target.radius);
+            var offset = point - centre;
+            float x = Mathf.Max(0, Mathf.Abs(Vector2.Dot(offset, axisRight)) - half.x);
+            float z = Mathf.Max(0, Mathf.Abs(Vector2.Dot(offset, axisForward)) - half.y);
+            return Mathf.Sqrt(x * x + z * z);
+        }
+
+        // Where the rider is heading: current heading, with the smoothed turn rate fading out
+        // (a quick correction on the bars is not a turn held for the whole horizon), and cut
+        // where the path leaves the carriageway: the kerb comes first, nothing beyond it counts.
+        void BuildPath(Vector2 rider, float yaw, float speed, float yawRate, float limit)
+        {
+            int count = Mathf.CeilToInt(limit / SimStep) + 1;
+            if (pathPosition.Length < count) { pathPosition = new Vector2[count]; pathHeading = new Vector2[count]; }
+            var road = session.roadNetwork;
+            var position = rider;
+            pathSteps = 0;
+            for (int k = 0; k < count; k++)
+            {
+                float time = k * SimStep;
+                if (road && k > 0 && k % PathRoadCheckSteps == 0 && !road.IsDrivable(new Vector3(position.x, 0, position.y))) break;
+                var heading = new Vector2(Mathf.Sin(yaw), Mathf.Cos(yaw));
+                pathPosition[k] = position;
+                pathHeading[k] = heading;
+                pathSteps = k + 1;
+                position += heading * (speed * SimStep);
+                yaw += yawRate * Mathf.Exp(-time / TurnFadeSeconds) * SimStep;
+            }
+        }
+
+        // First time on the predicted path at which the rider touches the target (box or circle
+        // moving at constant velocity); +∞ if none, if they already touch, if the contact is not in
+        // front of the rider, or if a pedestrian would still be off the carriageway at that moment.
+        float TimeToContact(Target target, Vector2 centre, Vector2 axisForward, Vector2 axisRight, Vector2 half)
+        {
+            const float reach = RiderRadius + Clearance;
+            for (int k = 0; k < pathSteps; k++)
+            {
+                float time = k * SimStep;
+                var position = pathPosition[k];
+                var other = centre + target.velocity * time;
+                if (BodyGap(target, position, other, axisForward, axisRight, half) > reach) continue;
+                if (time <= 0 || Vector2.Dot(other - position, pathHeading[k]) <= 0) return float.PositiveInfinity;
+                if (!target.vehicle && session.roadNetwork && !session.roadNetwork.IsDrivable(new Vector3(other.x, 0, other.y)))
+                    return float.PositiveInfinity;
+                return time;
+            }
+            return float.PositiveInfinity;
         }
 
         void BlindSpot(Target target, float now, Vector2 rider, Vector2 forward, Vector2 right, float speed,
@@ -194,35 +342,6 @@ namespace AIT.Riding
                 if (target.blindOutsideSince < 0) target.blindOutsideSince = now;
                 else if (now - target.blindOutsideSince >= BlindRearmHold) target.blindSide = 0;
             }
-        }
-
-        // First time within the horizon at which the rider (a circle on its current arc)
-        // touches the target (box or circle moving at constant velocity); +∞ if none,
-        // or if they already touch, or if the contact is not in front of the rider.
-        static float TimeToContact(Target target, Vector2 rider, float yaw, float speed, float yawRate,
-            Vector2 centre, Vector2 axisForward, Vector2 axisRight, Vector2 half, float horizon)
-        {
-            const float reach = RiderRadius + Clearance;
-            var position = rider;
-            for (float time = 0; time <= horizon; time += SimStep)
-            {
-                var heading = new Vector2(Mathf.Sin(yaw), Mathf.Cos(yaw));
-                var other = centre + target.velocity * time;
-                float gap;
-                if (target.box)
-                {
-                    var offset = position - other;
-                    float x = Mathf.Max(0, Mathf.Abs(Vector2.Dot(offset, axisRight)) - half.x);
-                    float z = Mathf.Max(0, Mathf.Abs(Vector2.Dot(offset, axisForward)) - half.y);
-                    gap = Mathf.Sqrt(x * x + z * z);
-                }
-                else gap = (position - other).magnitude - target.radius;
-                if (gap <= reach)
-                    return time > 0 && Vector2.Dot(other - position, heading) > 0 ? time : float.PositiveInfinity;
-                position += heading * (speed * SimStep);
-                yaw += yawRate * SimStep;
-            }
-            return float.PositiveInfinity;
         }
 
         static void Pose(Target target, out Vector2 centre, out Vector2 axisForward, out Vector2 axisRight, out Vector2 half)

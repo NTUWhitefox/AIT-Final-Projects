@@ -386,6 +386,8 @@ namespace AIT.Riding
             return Vector3.Dot(rear - ride.Model.position, forward) - RiderNose;
         }
 
+        internal bool Owns(Component actor) => active && lead && actor == lead;
+
         internal void Contact(CityTrafficVehicle vehicle, double elapsed)
         {
             if (active && vehicle && vehicle == lead) End(elapsed, "contact");

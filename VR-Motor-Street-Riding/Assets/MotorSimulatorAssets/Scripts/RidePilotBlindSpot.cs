@@ -624,6 +624,8 @@ namespace AIT.Riding
             return yaw * Mathf.Sign(mirrorSide) >= 8f;
         }
 
+        internal bool Owns(Component actor) => scooter && actor == scooter;
+
         internal void Contact(CityTrafficVehicle vehicle, double elapsed)
         {
             if (!scooter || vehicle != scooter || contact) return;

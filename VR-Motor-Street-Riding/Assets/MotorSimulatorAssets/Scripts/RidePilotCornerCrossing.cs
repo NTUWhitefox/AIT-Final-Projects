@@ -646,6 +646,8 @@ namespace AIT.Riding
             return Quaternion.LookRotation(direction);
         }
 
+        internal bool Owns(Component other) => Busy && actor && other == actor;
+
         internal void Contact(RideHazardActor other, double elapsed)
         {
             if (Busy && other == actor) EndMeasurement(elapsed, "contact");

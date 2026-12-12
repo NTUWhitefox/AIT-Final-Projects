@@ -311,6 +311,17 @@ namespace AIT.Riding
 
         internal void CornerContact(RideHazardActor actor) => crossing?.Contact(actor, ActiveSeconds);
 
+        // Which scheduled event (if any) the actor of a contact belongs to, for the contact log.
+        internal string EventOf(Component actor)
+        {
+            if (!actor) return "none";
+            if (leadBrake != null && leadBrake.Owns(actor)) return "lead_brake";
+            if (curbMerge != null && curbMerge.Owns(actor)) return "curb_merge";
+            if (crossing != null && crossing.Owns(actor)) return "corner_pedestrian";
+            if (blindSpot != null && blindSpot.Owns(actor)) return "rear_overtake";
+            return "none";
+        }
+
         internal void Contact(CityTrafficVehicle vehicle)
         {
             leadBrake?.Contact(vehicle, ActiveSeconds);

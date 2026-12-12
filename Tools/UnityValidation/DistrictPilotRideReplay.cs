@@ -585,7 +585,7 @@ public static class DistrictPilotRideReplay
             .Select(row => (time: Number(row[0]), name: row[1].Trim('"'), fields: row[2])).ToArray();
         var recordedSettings = JsonUtility.FromJson<RecordingSettings>(File.ReadAllText(Path.Combine(directory, "session.json")));
         var frames = ReadRecording(Path.Combine(directory, "telemetry.csv")).Skip(1)
-            .Select(row => row.Split(',')).Where(row => row.Length == 32 && row[3] == "1")
+            .Select(row => row.Split(',')).Where(row => row.Length >= 32 && row[3] == "1")
             .Select(row => (time: Number(row[0]), pose: new Vector3((float)Number(row[12]), 0, (float)Number(row[14])),
                 speed: (float)Number(row[4]), acceleration: (float)Number(row[5]),
                 yaw: (float)Number(row[15]), yawRate: (float)Number(row[10]),

@@ -12,8 +12,11 @@ namespace AIT.Riding
         public RideTestSession session;
         public string OutputDirectory { get; private set; }
         public string Error { get; private set; }
-        StreamWriter samples, events, frames;
-        double started, nextSample, nextFlush;
+        StreamWriter samples, events, frames, actors;
+        double started, nextSample, nextFlush, nextActors;
+        const double ActorInterval = .1;   // 10 Hz
+        const float ActorRadius = 50;      // m around the rider
+        const int StudyMinimumHz = 50;
         int frameCount;
         float worstFrame;
         static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -21,7 +24,8 @@ namespace AIT.Riding
 
         [Serializable] sealed class Metadata
         {
-            public string schema = "ait-first-ride-v2", startedUtc, unity, platform, gpu, inputDevices, headset;
+            public string schema = "ait-first-ride-v3", startedUtc, unity, platform, gpu, inputDevices, headset;
+            public string columnsNote = "v3 appends study context, navigation, surroundings and head angles to telemetry.csv, and adds actors.csv (road users within 50 m at 10 Hz) and runs.csv (one summary row per run). Units: m, m/s, s, deg; empty = not available. condition: -1 none, 0 practice, 1-5 formal.";
             public string speedNote = "speed_mps is signed; negative means walking reverse; reverse_input is appended to telemetry.csv";
             public string displayMode;
             public string timingNote = "CPU frame interval; not end-to-end HMD latency or streaming latency";
@@ -56,7 +60,12 @@ namespace AIT.Riding
                 started = Clock;
                 nextSample = started; nextFlush = started + 1;
                 samples = Open("telemetry.csv"); events = Open("events.csv");
-                samples.WriteLine("t_s,frame,stage,running,speed_mps,acceleration_mps2,steering_input,throttle,brake,steering_deg,yaw_rate_rads,lateral_accel_mps2,x_m,y_m,z_m,yaw_deg,body_lean_deg,camera_lean_deg,head_x_m,head_y_m,head_z_m,head_qx,head_qy,head_qz,head_qw,lateral_from_centre_m,course_progress_m,input_connected,head_tracked,input_sample_age_s,speed_limit_kph,reverse_input");
+                samples.WriteLine("t_s,frame,stage,running,speed_mps,acceleration_mps2,steering_input,throttle,brake,steering_deg,yaw_rate_rads,lateral_accel_mps2,x_m,y_m,z_m,yaw_deg,body_lean_deg,camera_lean_deg,head_x_m,head_y_m,head_z_m,head_qx,head_qy,head_qz,head_qw,lateral_from_centre_m,course_progress_m,input_connected,head_tracked,input_sample_age_s,speed_limit_kph,reverse_input," +
+                    "participant,condition,practice_stage,run_active_s,run_active,menu_open,collisions,collisions_vehicle,on_road," +
+                    "nav_active,nav_next_turn_m,nav_next_turn_dir,nav_decisions_wrong,nav_turns_counted,phone_visible," +
+                    "front_ttc_s,front_target,lead_gap_m,lead_speed_mps,nearest_vehicle_m,nearest_pedestrian_m,haptic_busy,head_yaw_deg,head_pitch_deg");
+                actors = Open("actors.csv");
+                actors.WriteLine("t_s,frame,actor,kind,x_m,z_m,yaw_deg,speed_mps,vx_mps,vz_mps,gap_m,rel_lon_m,rel_lat_m");
                 events.WriteLine("t_s,event,detail");
                 if (session.Settings.recordFrameTimes)
                 { frames = Open("frames.csv"); frames.WriteLine("t_s,frame,cpu_frame_interval_ms"); }
@@ -97,7 +106,8 @@ namespace AIT.Riding
                 ++frameCount; worstFrame = Mathf.Max(worstFrame, interval);
                 if (now >= nextSample)
                 {
-                    nextSample = now + 1d / Mathf.Max(1, session.Settings.telemetryHz);
+                    int hz = RideLaunchRequest.Study ? Mathf.Max(StudyMinimumHz, session.Settings.telemetryHz) : session.Settings.telemetryHz;
+                    nextSample = now + 1d / Mathf.Max(1, hz);
                     var m = session.Model; var i = session.CurrentInput;
                     Vector3 p = session.vehicleRoot.InverseTransformPoint(session.headCamera.transform.position);
                     Quaternion q = Quaternion.Inverse(session.vehicleRoot.rotation) * session.headCamera.transform.rotation;
@@ -106,10 +116,15 @@ namespace AIT.Riding
                         F(m.yawRate), F(m.lateralAcceleration), F(m.position.x), F(m.position.y), F(m.position.z), F(m.yaw),
                         F(session.BodyLean), F(session.CameraLean), F(p.x), F(p.y), F(p.z), F(q.x), F(q.y), F(q.z), F(q.w),
                         F(session.LateralOffset), F(session.CourseProgress), i.connected ? 1 : 0, session.HeadTracked ? 1 : 0,
-                        F(Time.realtimeSinceStartup-i.sampleTime), F(session.StageSpeedCapKph), F(i.reverse)));
+                        F(Time.realtimeSinceStartup-i.sampleTime), F(session.StageSpeedCapKph), F(i.reverse)) + "," + StudyColumns(q));
+                }
+                if (actors != null && session.Running && session.Triggers && now >= nextActors)
+                {
+                    nextActors = now + ActorInterval;
+                    WriteActors(time);
                 }
                 if (now >= nextFlush)
-                { samples.Flush(); events.Flush(); frames?.Flush(); nextFlush = now + 1; }
+                { samples.Flush(); events.Flush(); frames?.Flush(); actors?.Flush(); nextFlush = now + 1; }
             }
             catch (Exception e) { Fail(e); }
         }
@@ -147,6 +162,54 @@ namespace AIT.Riding
             samples?.Dispose(); samples = null;
             events?.Dispose(); events = null;
             frames?.Dispose(); frames = null;
+            actors?.Dispose(); actors = null;
+        }
+
+        static string Metres(float value) => float.IsInfinity(value) || float.IsNaN(value) ? "" : F(value);
+
+        // Study context, navigation, surroundings and head angles (appended columns, schema v3).
+        string StudyColumns(Quaternion head)
+        {
+            var pilot = session.Pilot;
+            var study = session.StudyUI;
+            var nav = session.Navigation;
+            var triggers = session.Triggers;
+            var position = session.Model.position;
+            bool navActive = nav && nav.Engaged;
+            string nextTurn = "", nextDir = "";
+            if (navActive && nav.TryGetNextTurn(position, out var decision, out float metres)) { nextTurn = F(metres); nextDir = decision.turn.ToString(Invariant); }
+            var euler = head.eulerAngles;
+            return string.Join(",",
+                study ? study.Participant.ToString(Invariant) : "",
+                (pilot.Engaged ? pilot.Condition : -1).ToString(Invariant),
+                study ? study.PracticeStage.ToString(Invariant) : "",
+                F(pilot.Engaged ? (float)pilot.ActiveSeconds : 0), pilot.Active ? 1 : 0, session.MenuOpen ? 1 : 0,
+                session.ObstacleContacts, session.VehicleContacts,
+                session.roadNetwork ? (session.roadNetwork.IsDrivable(position) ? "1" : "0") : "",
+                navActive ? 1 : 0, nextTurn, nextDir,
+                nav ? nav.WrongTurns.ToString(Invariant) : "", nav ? nav.TurnsTaken.ToString(Invariant) : "",
+                nav && nav.ShowingPhone ? 1 : 0,
+                triggers ? Metres(triggers.FrontTtc) : "", triggers ? Csv(triggers.FrontTarget) : "",
+                triggers ? Metres(triggers.LeadGap) : "", triggers && !float.IsInfinity(triggers.LeadGap) ? F(triggers.LeadSpeed) : "",
+                triggers ? Metres(triggers.NearestVehicle) : "", triggers ? Metres(triggers.NearestPedestrian) : "",
+                session.Haptics && session.Haptics.Busy ? 1 : 0,
+                F(Mathf.DeltaAngle(0, euler.y)), F(-Mathf.DeltaAngle(0, euler.x)));
+        }
+
+        void WriteActors(string time)
+        {
+            var model = session.Model;
+            var rider = new Vector2(model.position.x, model.position.z);
+            var forward3 = model.Forward;
+            var forward = new Vector2(forward3.x, forward3.z);
+            var right = new Vector2(forward.y, -forward.x);
+            session.Triggers.ForEachNear(rider, ActorRadius, (label, vehicle, centre, velocity, yaw, gap) =>
+            {
+                var offset = centre - rider;
+                actors.WriteLine(string.Join(",", time, Time.frameCount, Csv(label), vehicle ? "vehicle" : "pedestrian",
+                    F(centre.x), F(centre.y), F(yaw), F(velocity.magnitude), F(velocity.x), F(velocity.y), F(gap),
+                    F(Vector2.Dot(offset, forward)), F(Vector2.Dot(offset, right))));
+            });
         }
         void OnDestroy()
         {
