@@ -261,11 +261,11 @@ namespace AIT.Riding
                 int candidates = 0;
                 foreach (var car in traffic.StudyLeadsAt(point))
                 {
-                    if (!car || staged.Contains(car) || !car.CanStage ||
-                        (car.transform.position - rider.position).sqrMagnitude < 30 * 30 ||
+                    if (!car || staged.Contains(car) || !(car.CanStage || car.CanStageParked) ||
+                        car.gameObject.activeSelf && (car.transform.position - rider.position).sqrMagnitude < 30 * 30 ||
                         !car.FindStudyProgress(point, forward, out float progress)) continue;
                     candidates++;
-                    if (!Hidden(car, car.transform.position, car.transform.forward)) { FeedMiss("feed_car_in_view"); continue; }
+                    if (car.gameObject.activeSelf && !Hidden(car, car.transform.position, car.transform.forward)) { FeedMiss("feed_car_in_view"); continue; }
                     float clear = car.StudyRoadLength(progress, line, station, Mathf.Min(MaximumStudyRoadMetres, line.Length - station));
                     // A dart: the car comes out of the side street right in front of the rider,
                     // about 2.4 s ahead at the rider's speed, slowly, as out of an alley. It needs no
@@ -337,6 +337,7 @@ namespace AIT.Riding
                     stagedAt = elapsed;
                     staged.Add(car);
                     feeds++;
+                    if (!car.gameObject.activeSelf) { car.gameObject.SetActive(true); Physics.SyncTransforms(); }
                     car.StageForStudy(progress - chosenUpstream, dartHere ? 0 : feedPace);
                     Physics.SyncTransforms();
                     Emit(decision.junction, dartHere ? "side_street_dart" : "side_street_feed", car, chosenPoint, elapsed,

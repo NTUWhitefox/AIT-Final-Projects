@@ -260,6 +260,9 @@ namespace AIT.Riding
 
         internal bool CanStage => isActiveAndEnabled && !reserved && !reservedSignal && distances != null &&
             (curbMerge == null || curbMerge.Joined) && !StudyPassActive;
+        // A fleet car parked out of play by the background-traffic setting: it can be brought in
+        // for an event, which is how a car is "made" where the live traffic has none to offer.
+        internal bool CanStageParked => !gameObject.activeSelf && !reserved && !reservedSignal && distances != null && curbMerge == null;
 
         internal bool StudyCanApproach(float progress, float travel)
         {
