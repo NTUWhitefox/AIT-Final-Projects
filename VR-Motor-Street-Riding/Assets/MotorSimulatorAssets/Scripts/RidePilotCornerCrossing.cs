@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace AIT.Riding
@@ -24,6 +25,7 @@ namespace AIT.Riding
         bool measured, brakeSeen, steerSeen, entered, recovering;
         bool rollingRoute;
         int run, screened, occluded, matched, occupied, noRefuge, abandoned, escaped, closePasses;
+        readonly Dictionary<CrossingForecast, int> launchForecasts = new();
 
         internal RidePilotCornerCrossing(RideTestSession ride, DistrictTrafficFlow traffic)
         {
@@ -171,7 +173,9 @@ namespace AIT.Riding
                     float trial = Mathf.Clamp(candidate.speed + adjustment, 2.2f, 3.4f);
                     if (Mathf.Approximately(trial, previousPace)) continue;
                     previousPace = trial;
-                    if (Forecast(candidate, route, trial, at, true, out _) != CrossingForecast.Calibrated) continue;
+                    var launchForecast = Forecast(candidate, route, trial, at, true, out _);
+                    launchForecasts[launchForecast] = launchForecasts.GetValueOrDefault(launchForecast) + 1;
+                    if (launchForecast != CrossingForecast.Calibrated) continue;
                     matched++;
                     if (!FindRefuge(candidate, trial, at, out var refuge, out float crossing, out bool hasRefuge))
                     {
@@ -500,7 +504,7 @@ namespace AIT.Riding
                 if (stopTravel > lineGap) return CrossingForecast.TooLateToBrake;
             }
             // A rolling route meets the walker just after a corner, where speed is still changing; it asks for more time.
-            if (contact >= 0) return contact >= (rollingRoute ? 1.4f : .9f) && contact <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
+            if (contact >= 0) return contact >= (rollingRoute ? 1.0f : .9f) && contact <= 2.75f ? CrossingForecast.Calibrated : CrossingForecast.Timing;
             if (closePass is >= .85f and <= 2.75f)
             {
                 contact = closePass;
@@ -554,7 +558,7 @@ namespace AIT.Riding
         internal void Finish(double elapsed)
         {
             EndMeasurement(elapsed, "trial_ended");
-            ride.Emit("corner_summary", $"run={run};planned={SiteCount};screened={screened};hidden={occluded};timing={matched};occupied={occupied};no_refuge={noRefuge};presented={Presented};calibrated={Calibrated};close_pass={closePasses};abandoned={abandoned};escaped={escaped}");
+            ride.Emit("corner_summary", $"run={run};planned={SiteCount};screened={screened};hidden={occluded};timing={matched};occupied={occupied};no_refuge={noRefuge};presented={Presented};calibrated={Calibrated};close_pass={closePasses};abandoned={abandoned};escaped={escaped};launch_forecasts={string.Join(",", launchForecasts.Select(pair => $"{pair.Key}={pair.Value}"))}");
             actor.gameObject.SetActive(false);
             site = null;
         }

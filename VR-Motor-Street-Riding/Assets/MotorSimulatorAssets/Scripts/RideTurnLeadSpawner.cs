@@ -254,7 +254,7 @@ namespace AIT.Riding
                     // about 2.4 s ahead at the rider's speed, slowly, as out of an alley. It needs no
                     // straight beyond the junction, so short blocks get an event too; on longer
                     // blocks it is drawn one time in three.
-                    bool dartHere = straightRun && clear >= 8 && riderArrival <= 11f && !car.StudySignalledAt(progress - 10) && (clear < FeedStraightMetres || random.Next(3) == 0);
+                    bool dartHere = straightRun && clear >= 4 && riderArrival <= 11f && !car.StudySignalledAt(progress - 10) && (clear < FeedStraightMetres || random.Next(3) == 0);
                     if (clear < FeedStraightMetres && !dartHere)
                     {
                         FeedMiss("feed_clear_short"); FeedMiss(clear < 6 ? "feed_clear_lt6" : clear < 12 ? "feed_clear_6_12" : "feed_clear_12_22");
@@ -421,7 +421,7 @@ namespace AIT.Riding
             return current.Line.Nearest(ride.Model.position, start, end) >= upcoming.outgoingStart - 6;
         }
 
-        float EventRunout(CityTrafficVehicle vehicle) => dart && vehicle == actor ? 5 : curb == null
+        float EventRunout(CityTrafficVehicle vehicle) => dart && vehicle == actor ? 3 : curb == null
             ? Mathf.Max(12, vehicle.Speed * RidePilotLeadBrake.ObservationTime + 1)
             : Mathf.Max(8, vehicle.Speed * 1.45f + 2);
 
