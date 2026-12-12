@@ -101,7 +101,7 @@ namespace AIT.Riding
             Range(s.throttleDeadbandVolts, 0, .2f, "Throttle deadband"); Range(s.brakeDeadbandVolts, 0, .2f, "Brake deadband");
             Range(s.steeringCentreDegrees, -180, 180, "Steering centre"); Range(s.steeringGain, .25f, 3, "Steering gain");
             Range(s.steeringDeadbandDegrees, 0, 10, "Steering deadband");
-            Range(s.hapticFrontTtcSeconds, .8f, 4, "Haptic front TTC"); Range(s.hapticTurnCueMetres, 10, 150, "Haptic turn distance");
+            Range(s.hapticFrontTtcSeconds, .8f, 4, "Haptic front TTC"); Range(s.hapticTurnCueMetres, 5, 150, "Haptic turn distance");
             Range(s.hapticBlindSpotBehindMetres, 1, 20, "Blind-spot zone behind"); Range(s.hapticBlindSpotAheadMetres, 0, 4, "Blind-spot zone ahead");
             Range(s.hapticBlindSpotInnerMetres, 0, 2, "Blind-spot zone inner"); Range(s.hapticBlindSpotOuterMetres, 1, 6, "Blind-spot zone outer");
             if (s.hapticBlindSpotOuterMetres <= s.hapticBlindSpotInnerMetres + .2f)

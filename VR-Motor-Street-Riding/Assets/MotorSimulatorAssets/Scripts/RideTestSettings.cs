@@ -38,13 +38,13 @@ namespace AIT.Riding
         // Front warning when the predicted time to contact drops below this.
         [Range(.8f, 4)] public float hapticFrontTtcSeconds = 2;
         // Turn cue when the next route turn is this many metres ahead.
-        [Range(10, 150)] public float hapticTurnCueMetres = 40;
+        [Range(5, 150)] public float hapticTurnCueMetres = 20;
         // Rear-side zone in the rider's frame: from `behind` metres back to `ahead` metres
         // forward, between `inner` and `outer` metres to either side (nearest vehicle point).
-        [Range(1, 20)] public float hapticBlindSpotBehindMetres = 8;
+        [Range(1, 20)] public float hapticBlindSpotBehindMetres = 5;
         [Range(0, 4)] public float hapticBlindSpotAheadMetres = 1;
         [Range(0, 2)] public float hapticBlindSpotInnerMetres = .6f;
-        [Range(1, 6)] public float hapticBlindSpotOuterMetres = 3.5f;
+        [Range(1, 6)] public float hapticBlindSpotOuterMetres = 2.5f;
 
         [Header("Planar scooter approximation (not validated vehicle dynamics)")]
         [Min(0.5f)] public float wheelbase = 1.33f;

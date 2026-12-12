@@ -50,7 +50,13 @@ namespace AIT.Riding
         public Quaternion CalibrationRotation => trackingOrigin.localRotation;
         Vector3 previousPosition;
         float previousYaw, inputSampleTime, oldFixedStep;
-        bool throttleReleased, focus = true, waitingForWorld;
+        bool throttleReleased, focus = true, waitingForWorld, autoCentred, rightAWasHeld;
+        int loggedPushes;
+        float headSettledFor;
+        // A Player starts with the runtime's raw tracking origin (SteamVR play-area
+        // centre), so the head can sit metres off the seat or inside a parked car.
+        // Centre on the seat automatically once the headset pose has settled.
+        const float AutoCentreDelay = .75f;
         readonly RideContacts contacts = new();
         RideInputSource previousSource;
 
@@ -87,6 +93,13 @@ namespace AIT.Riding
             var hmd = InputDevices.GetDeviceAtXRNode(XRNode.Head);
             HeadTracked = hmd.isValid && hmd.TryGetFeatureValue(CommonUsages.isTracked, out bool tracked) && tracked;
             bool presenceOk = !hmd.TryGetFeatureValue(CommonUsages.userPresence, out bool present) || present;
+            if (Display.Mode == RideDisplayMode.VR) UpdateRecentre(presenceOk);
+            int pushes = input.HasPico ? input.Pico.Pushes : 0;
+            if (pushes != loggedPushes)
+            {
+                loggedPushes = pushes;
+                Emit("pico_push", FormattableString.Invariant($"count={pushes};speed_mps={Model.speed:F2}"));
+            }
             if (Settings.inputSource != previousSource)
             {
                 Pause("Input source changed");
@@ -323,6 +336,25 @@ namespace AIT.Riding
             BodyLean = CameraLean = 0;
             vehicleRoot.SetPositionAndRotation(Model.position, Quaternion.Euler(0, Model.yaw, 0));
             throttleReleased = false;
+        }
+
+        // Auto-centre once after the headset starts tracking; afterwards the right
+        // controller A button or the keyboard C key re-centres while paused.
+        void UpdateRecentre(bool presenceOk)
+        {
+            headSettledFor = HeadTracked && presenceOk && Display.Ready ? headSettledFor + Time.unscaledDeltaTime : 0;
+            bool keyboardRecentre = Keyboard.current != null && Keyboard.current.cKey.wasPressedThisFrame;
+            // Read the right A button directly: with the Pico handlebar the controllers are
+            // not the ride input, but the operator may still hold one.
+            var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            bool rightA = right.TryGetFeatureValue(CommonUsages.primaryButton, out bool a) && a;
+            bool controllerRecentre = rightA && !rightAWasHeld;
+            rightAWasHeld = rightA;
+            bool wanted = (!autoCentred && headSettledFor >= AutoCentreDelay) ||
+                controllerRecentre || keyboardRecentre;
+            if (!wanted || Running || Inspecting) return;
+            autoCentred = true; // one automatic attempt; manual requests always go through
+            if (Calibrate()) SetupUI.Reanchor();
         }
 
         public bool Calibrate()

@@ -33,7 +33,7 @@ namespace AIT.Riding
         GameObject eventSystem;
         public RideControllerUI ControllerUI { get; private set; }
         bool menuWasHeld, anchored, startRequested, startNavigation, pickOrigin;
-        enum Page { Home, Settings, Navigation, Pilot }
+        enum Page { Home, Settings, Navigation, Pilot, Formal }
         Page page;
         string message = "", profileName;
         float nextStatus, startRequestedAt;
@@ -63,6 +63,7 @@ namespace AIT.Riding
                 eventSystem.GetComponent<XRUIInputModule>().uiCamera = session.headCamera;
                 ControllerUI = eventSystem.AddComponent<RideControllerUI>();
                 ControllerUI.Configure();
+                ControllerUI.Menu = (RectTransform)root.transform;
             }
             else
             {
@@ -102,11 +103,31 @@ namespace AIT.Riding
         }
         public void Close()
         {
-            IsOpen = false; startRequested = false;
+            IsOpen = false; startRequested = false; countdownEnds = -1;
             if (session && session.input.HasPico) session.input.Pico.setupHold = false;
             if (ControllerUI) ControllerUI.SetMenuOpen(false);
             if (MenuCanvas) MenuCanvas.gameObject.SetActive(false);
         }
+        public void Reanchor() { if (IsOpen) PositionPanel(); }
+
+        // World-space UI normally depth-tests against the scene, so a parked car, a wall
+        // or the scooter itself could hide the menu. Draw it last and ignore depth.
+        Material overlayMaterial;
+        bool overlayDirty = true;
+        void ApplyOverlayMaterial()
+        {
+            overlayDirty = false;
+            if (session.Display.Mode != RideDisplayMode.VR || !MenuCanvas) return;
+            if (!overlayMaterial)
+            {
+                overlayMaterial = new Material(Canvas.GetDefaultCanvasMaterial()) { name = "Ride menu (always on top)" };
+                overlayMaterial.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);
+                overlayMaterial.renderQueue = 4000;
+            }
+            foreach (var graphic in MenuCanvas.GetComponentsInChildren<Graphic>(true))
+                if (graphic.material != overlayMaterial) graphic.material = overlayMaterial;
+        }
+
         void PositionPanel()
         {
             if (session.Display.Mode != RideDisplayMode.VR) return;
@@ -138,8 +159,10 @@ namespace AIT.Riding
         }
         void LateUpdate()
         {
+            if (overlayDirty && IsOpen) ApplyOverlayMaterial();
             UpdateContactPulse();
             UpdatePilotDebug();
+            UpdateCountdown();
             // XRI clicks on trigger RELEASE. EventSystem runs before Session.Update;
             // wait until the session has sampled that release before checking throttle.
             if (!startRequested) return;
@@ -164,18 +187,20 @@ namespace AIT.Riding
                 Release(child.gameObject);
             }
             buttons.Clear();
+            overlayDirty = true;
             picoLive = driveSummary = null;
             if (session.input.HasPico) session.input.Pico.setupHold = false;
             title.text = page switch
             {
                 Page.Settings => "設定",
                 Page.Navigation => session.Navigation.IsFixedRoute ? "固定路線測試" : "導航測試",
-                Page.Pilot => "實驗試跑",
+                Page.Pilot => FormalRun ? $"正式實驗 · 條件 {formalCondition}" : "實驗試跑",
+                Page.Formal => "正式實驗",
                 _ => "騎行選單"
             };
             help.text = session.Display.Mode == RideDisplayMode.VR
                 ? page == Page.Settings ? "用控制器指向設定，滑動觸控板／搖桿捲動。"
-                    : "控制器射線指向按鈕，按扳機選取。左 X 開啟／暫停。"
+                    : "控制器射線指向按鈕，按扳機選取。左 X 開啟／暫停，右 A 或鍵盤 C 重新置中。"
                 : page == Page.Settings ? "滑鼠滾輪可捲動設定。"
                     : session.districtMap && session.districtMap.Available && session.CanUseDistrictMap
                         ? "滑鼠轉頭，C 回正，M 開啟地圖。Esc／P 暫停，F2 開選單。"
@@ -186,16 +211,18 @@ namespace AIT.Riding
             if (page == Page.Settings) { BuildSettings(); return; }
             if (page == Page.Navigation) { BuildNavigation(); return; }
             if (page == Page.Pilot) { BuildPilot(); return; }
+            if (page == Page.Formal) { BuildFormal(); return; }
 
             var navigation = session.Navigation;
             bool hasNavigation = navigation && navigation.Available && session.districtMap;
-            float y = hasNavigation ? 126 : 42;
+            float y = hasNavigation ? 168 : 42;
             HomeButton("Start", "開始自由騎行", () =>
             {
                 if (navigation) navigation.Cancel();
                 RequestStart();
             });
             if (hasNavigation) HomeButton("NavigationTest", "導航測試", OpenPlanner);
+            if (hasNavigation) HomeButton("FormalStudy", "正式實驗", () => ChangePage(Page.Formal));
             if (hasNavigation) HomeButton("ExperimentPilot", "實驗試跑", () => ChangePage(Page.Pilot));
             HomeButton("Settings", "設定", () => ChangePage(Page.Settings));
 
@@ -266,12 +293,13 @@ namespace AIT.Riding
                 AddButton("Back", "返回", new Vector2(0, -180), new Vector2(650, 53), () => ChangePage(Page.Home));
                 return;
             }
+            if (countdownEnds >= 0) { BuildCountdown(); return; }
             if (pilot.UsesRoute && session.Navigation.Planning)
             {
                 BuildPilotRoutes();
                 return;
             }
-            string prefix = pilot.UsesRoute ? "導航試跑" : "計時自由騎行";
+            string prefix = FormalRun ? FormalConditions[formalCondition].label : pilot.UsesRoute ? "導航試跑" : "計時自由騎行";
             Label(pageRoot, $"{prefix} · {RideExperimentPilot.TimeLabel(pilot.ActiveSeconds)} / {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}",
                 new Vector2(0, 143), new Vector2(760, 60), 30);
             if (pilot.Finished)
@@ -279,8 +307,9 @@ namespace AIT.Riding
                     new Vector2(0, 50), new Vector2(760, 83), 31);
             else
                 AddButton("Start", pilot.Active ? "繼續試跑" : "開始試跑", new Vector2(0, 49), new Vector2(650, 68),
-                    () => RequestStart());
-            AddButton("PilotEnd", pilot.Finished ? "返回試跑選擇" : "結束本趟", new Vector2(0, -60), new Vector2(650, 68), LeavePilot);
+                    () => StartPilot(false));
+            AddButton("PilotEnd", pilot.Finished ? FormalRun ? "返回正式實驗" : "返回試跑選擇" : "結束本趟",
+                new Vector2(0, -60), new Vector2(650, 68), LeavePilot);
             if (!pilot.Finished) AddPilotDebugButton(new Vector2(-265, -166), new Vector2(275, 52));
             if (pilot.DebugEnabled)
                 Label(pageRoot, DebugStatus(), new Vector2(pilot.Finished ? 0 : 145, -164), new Vector2(525, 110), 21);
@@ -437,10 +466,126 @@ namespace AIT.Riding
         void LeavePilot()
         {
             bool resetCurb = session.Pilot.CurbMerge != null;
+            bool formal = FormalRun;
+            countdownEnds = -1;
             session.Pilot.Close("operator_end");
             session.Navigation.Cancel();
             if (resetCurb) session.ResetToStage(session.StageIndex);
-            ChangePage(Page.Pilot);
+            formalCondition = -1;
+            session.Pilot.ClearFormal();
+            ChangePage(formal ? Page.Formal : Page.Pilot);
+        }
+
+        // ---- Formal study: one button per condition (ExperimentDesign.md, 五個條件) ----
+        // Each button applies that condition's navigation and haptic switches, prepares a timed
+        // mixed-hazard run, then counts down so the rider can put the controller down and take
+        // the handlebar before the ride starts by itself.
+        const float CountdownSeconds = 10;
+        static readonly (string label, bool phone, bool turn, bool alert)[] FormalConditions =
+        {
+            ("0 教學（全部示範）", true, true, true),
+            ("1 自由騎行（基準）", false, false, false),
+            ("2 手機導航", true, false, false),
+            ("3 導航＋觸覺轉向", true, true, false),
+            ("4 自由騎行＋緊急警示", false, false, true),
+            ("5 導航＋轉向＋警示", true, true, true),
+        };
+        int formalSeconds = 300, formalCondition = -1;
+        bool countdownNavigation;
+        float countdownEnds = -1, nextStartAttempt;
+        Text countdownDigits, countdownStatus;
+        bool FormalRun => formalCondition >= 0 && session.Pilot.Engaged;
+
+        void BuildFormal()
+        {
+            Label(pageRoot, $"每趟時間  {RideExperimentPilot.TimeLabel(formalSeconds)}", new Vector2(0, 198), new Vector2(395, 52), 29);
+            AddButton("FormalTimeDown", "−30 秒", new Vector2(-255, 198), new Vector2(134, 50),
+                () => { formalSeconds = Mathf.Max(30, formalSeconds - 30); BuildPage(); }).interactable = formalSeconds > 30;
+            AddButton("FormalTimeUp", "+30 秒", new Vector2(255, 198), new Vector2(134, 50),
+                () => { formalSeconds += 30; BuildPage(); });
+            for (int i = 0; i < FormalConditions.Length; i++)
+            {
+                int condition = i;
+                var c = FormalConditions[i];
+                string detail = $"{(c.phone ? "手機導航" : "無導航")} · 轉向{(c.turn ? "開" : "關")} · 警示{(c.alert ? "開" : "關")}";
+                var position = new Vector2(i % 2 == 0 ? -222 : 222, 112 - i / 2 * 98);
+                AddButton($"Formal{i}", $"{c.label}\n<size=19>{detail}</size>", position,
+                    new Vector2(430, 86), () => LaunchFormal(condition), fontSize: 26);
+            }
+            AddButton("Back", "返回", new Vector2(0, -192), new Vector2(650, 50), () => ChangePage(Page.Home));
+        }
+
+        void LaunchFormal(int condition)
+        {
+            var c = FormalConditions[condition];
+            var pilot = session.Pilot;
+            var s = session.Settings;
+            s.hapticTurnCues = c.turn;
+            s.hapticFrontCues = s.hapticBlindSpotCues = c.alert;
+            if (session.Navigation) session.Navigation.Cancel();
+            pilot.ConfigureFormal(condition, formalSeconds);
+            pilot.Prepare(c.phone);
+            if (c.phone && !session.Navigation.CanLaunch)
+            {
+                pilot.Close("formal_no_route");
+                pilot.ClearFormal();
+                session.Navigation.Cancel();
+                message = "找不到可用的導航起點，請再按一次。";
+                BuildPage();
+                return;
+            }
+            formalCondition = condition;
+            session.Emit("formal_condition", FormattableString.Invariant(
+                $"condition={condition};phone={c.phone};haptic_turn={c.turn};haptic_alert={c.alert};limit_s={formalSeconds}"));
+            page = Page.Pilot;
+            StartPilot(c.phone);
+        }
+
+        // Formal runs start (and resume) through the countdown; free piloting starts at once.
+        void StartPilot(bool navigation)
+        {
+            if (!FormalRun) { RequestStart(navigation); return; }
+            countdownNavigation = navigation;
+            countdownEnds = Time.realtimeSinceStartup + CountdownSeconds;
+            nextStartAttempt = 0;
+            message = "";
+            session.Emit("formal_countdown", FormattableString.Invariant($"condition={formalCondition};seconds={CountdownSeconds:F0}"));
+            BuildPage();
+        }
+
+        void BuildCountdown()
+        {
+            Label(pageRoot, FormalConditions[formalCondition].label, new Vector2(0, 200), new Vector2(760, 46), 30);
+            Label(pageRoot, "請放下控制器，雙手握住把手，放開油門。\n倒數結束後自動開始。", new Vector2(0, 135), new Vector2(800, 84), 27);
+            countdownDigits = Label(pageRoot, "", new Vector2(0, 20), new Vector2(400, 150), 120);
+            countdownStatus = Label(pageRoot, "", new Vector2(0, -85), new Vector2(800, 56), 23);
+            countdownStatus.color = new Color(1, .79f, .33f);
+            AddButton("CountdownCancel", "取消", new Vector2(0, -175), new Vector2(400, 56), () =>
+            {
+                countdownEnds = -1;
+                session.Emit("formal_countdown_cancelled", $"condition={formalCondition}");
+                BuildPage();
+            });
+            UpdateCountdown();
+        }
+
+        void UpdateCountdown()
+        {
+            if (countdownEnds < 0) return;
+            float now = Time.realtimeSinceStartup, left = countdownEnds - now;
+            if (countdownDigits) countdownDigits.text = left > 0 ? Mathf.CeilToInt(left).ToString() : "0";
+            if (left > 0 || now < nextStartAttempt) return;
+            // Retry twice a second: the rider may still hold the throttle or nearby blocks may
+            // still be loading. Session.Status says which; give up after 30 s.
+            nextStartAttempt = now + .5f;
+            if (countdownNavigation ? session.TryStartNavigation() : session.TryStart()) { countdownEnds = -1; return; }
+            if (countdownStatus) countdownStatus.text = "等待中：" + session.Status;
+            if (now - countdownEnds > 30)
+            {
+                countdownEnds = -1;
+                message = "無法自動開始：" + session.Status;
+                if (IsOpen) BuildPage();
+            }
         }
 
         void BuildPilotRoutes()
@@ -454,7 +599,7 @@ namespace AIT.Riding
                 $"約 {trial.Selected.Length:0} 公尺\n抵達即換下一站\n本趟時間 {RideExperimentPilot.TimeLabel(pilot.LimitSeconds)}";
             Label(pageRoot, detail, new Vector2(right, 59), new Vector2(315, 102), 23);
             AddButton("NavigationStart", "開始試跑", new Vector2(right, -105), new Vector2(300, 58),
-                () => RequestStart(navigation: true)).interactable = trial.CanLaunch;
+                () => StartPilot(true)).interactable = trial.CanLaunch;
             AddButton("Back", "返回", new Vector2(right, -179), new Vector2(300, 50), LeavePilot);
         }
 
@@ -689,7 +834,7 @@ namespace AIT.Riding
             Adjust("HapticFrontTtc", () => $"前方警示 TTC 門檻　{settings.hapticFrontTtcSeconds:0.0} 秒",
                 d => settings.hapticFrontTtcSeconds = Mathf.Clamp(Mathf.Round(settings.hapticFrontTtcSeconds * 10 + d) / 10, .8f, 4));
             Adjust("HapticTurnMetres", () => $"轉向提示距離路口　{settings.hapticTurnCueMetres:0} m",
-                d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 10, 150));
+                d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150));
             Adjust("HapticZoneBehind", () => $"後方區域 向後　{settings.hapticBlindSpotBehindMetres:0.0} m",
                 d => settings.hapticBlindSpotBehindMetres = Mathf.Clamp(settings.hapticBlindSpotBehindMetres + d * .5f, 1, 20));
             Adjust("HapticZoneAhead", () => $"後方區域 向前延伸　{settings.hapticBlindSpotAheadMetres:0.0} m",

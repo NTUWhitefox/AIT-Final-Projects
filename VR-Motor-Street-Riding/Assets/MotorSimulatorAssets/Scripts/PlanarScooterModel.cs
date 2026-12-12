@@ -75,6 +75,10 @@ namespace AIT.Riding
         internal static float ForwardSpeed(float speed, float throttle, RideTestSettings settings, float capKph, float dt)
             => Mathf.Max(0, speed + (DriveAcceleration(speed, throttle, settings, capKph) - Drag(speed, settings)) * dt);
 
+        // Deceleration once reverse is released: a scooter pushed backwards with the feet
+        // rolls out over ~0.5 s instead of stopping dead (the brake lever still stops at once).
+        internal const float ReverseRollOut = 1.2f;
+
         public void Step(RideInputFrame input, RideTestSettings s, float capKph, float dt)
         {
             if (dt <= 0) return;
@@ -90,7 +94,7 @@ namespace AIT.Riding
                 else speed = Mathf.MoveTowards(speed, -reverse * s.maximumReverseSpeedKph / 3.6f, s.reverseAcceleration * dt);
             }
             else if (speed < 0)
-                speed = Mathf.MoveTowards(speed, 0, s.brakingDeceleration * dt); // release-to-stop walking reverse
+                speed = Mathf.MoveTowards(speed, 0, ReverseRollOut * dt); // rolls out after a push or reverse release
             else
                 speed = ForwardSpeed(speed, input.throttle, s, capKph, dt);
             acceleration = (speed - previousSpeed) / dt;

@@ -8,9 +8,13 @@ namespace AIT.Riding
     // study event system: like an on-board sensor it only reads the poses of road
     // users in the scene (traffic, parked vehicles, pedestrians, and any other actor
     // with a body) and estimates their motion from successive positions.
-    //   Front   : predicted time to contact along the rider's current arc < hapticFrontTtcSeconds.
-    //   Turn    : next route turn within hapticTurnCueMetres (fixed distance).
-    //   Rear-side: a moving, same-direction vehicle enters the configured zone.
+    //   Front   : a MOVING road user (>= FrontMinTargetSpeed) whose predicted time to contact along
+    //             the rider's current arc < hapticFrontTtcSeconds. Parked/stopped vehicles and
+    //             standing pedestrians are not warned about; walls are never targets.
+    //   Turn    : from hapticTurnCueMetres before the next route turn, repeated every
+    //             TurnRepeatSeconds until that turn is taken (or the route is replanned).
+    //   Rear-side: a vehicle overtaking the rider (same direction, closing >= BlindMinClosing)
+    //             enters the configured zone beside / just behind the rider.
     // Runs after traffic (order 50) so poses are this step's; every third fixed step (30 Hz).
     [DefaultExecutionOrder(50)]
     public sealed class RideHapticTriggers : MonoBehaviour
@@ -19,7 +23,10 @@ namespace AIT.Riding
         const float RescanSeconds = 5, SimStep = .05f;
         const float RiderRadius = .35f, Clearance = .15f, PedestrianRadius = .3f;
         const float MinRiderSpeed = 1, FrontCooldown = 1.5f, FrontRearmMargin = .5f, FrontRearmHold = 1;
-        const float BlindMinRiderSpeed = 2, BlindMinVehicleSpeed = 1.5f, BlindSameDirection = .5f, BlindCooldown = 2.5f, BlindRearmHold = .5f;
+        const float BlindMinRiderSpeed = 2, BlindMinVehicleSpeed = 1.5f, BlindSameDirection = .7f, BlindCooldown = 2.5f, BlindRearmHold = .5f;
+        const float BlindMinClosing = 1;        // m/s faster than the rider along its heading
+        const float FrontMinTargetSpeed = .5f;  // m/s; slower targets count as stationary
+        const float TurnRepeatSeconds = 1.2f, TurnGiveUpMetres = -15;
 
         sealed class Target
         {
@@ -44,6 +51,8 @@ namespace AIT.Riding
         float lastScan = -1, nextDiscover, lastFrontCue = float.NegativeInfinity;
         readonly float[] lastBlindCue = { float.NegativeInfinity, float.NegativeInfinity };
         RideNavigationDecision lastTurn;
+        float lastTurnCue = float.NegativeInfinity;
+        int turnRepeats;
 
         public void Configure(RideTestSession owner) => session = owner;
 
@@ -70,11 +79,25 @@ namespace AIT.Riding
         void Turn()
         {
             var navigation = session.Navigation;
-            if (!navigation || !navigation.TryGetNextTurn(session.Model.position, out var decision, out float metres)) return;
-            if (decision == lastTurn || metres > session.Settings.hapticTurnCueMetres || metres < -2) return;
+            if (!navigation || !navigation.TryGetNextTurn(session.Model.position, out var decision, out float metres)) { lastTurn = null; return; }
+            // The decision only changes once the rider has taken the turn (or a wrong exit
+            // replanned the route), so the cue keeps repeating until then.
+            if (metres > session.Settings.hapticTurnCueMetres || metres < TurnGiveUpMetres) return;
+            var cue = decision.turn < 0 ? RideHapticCue.TurnLeft : RideHapticCue.TurnRight;
+            float now = Time.fixedTime;
+            bool first = decision != lastTurn;
+            if (!first)
+            {
+                // Repeats only when they would actually play: not while another cue is running,
+                // and not as a stream of "disabled" log lines in conditions without turn cues.
+                if (now - lastTurnCue < TurnRepeatSeconds || session.Haptics.Busy || !session.Haptics.Enabled(cue)) return;
+                turnRepeats++;
+            }
+            else turnRepeats = 0;
             lastTurn = decision;
-            session.Haptics.Cue(decision.turn < 0 ? RideHapticCue.TurnLeft : RideHapticCue.TurnRight, FormattableString.Invariant(
-                $"nav_turn;junction={decision.junction};metres={metres:F1};set_m={session.Settings.hapticTurnCueMetres:F0}"));
+            lastTurnCue = now;
+            session.Haptics.Cue(cue, FormattableString.Invariant(
+                $"nav_turn;junction={decision.junction};metres={metres:F1};set_m={session.Settings.hapticTurnCueMetres:F0};repeat={turnRepeats}"));
         }
 
         // ---- Front and rear-side, from the poses of road users ----
@@ -105,7 +128,7 @@ namespace AIT.Riding
                 // Front: simulate both along their current motion up to the warning horizon.
                 float ttc = float.PositiveInfinity;
                 float reach = (speed + target.velocity.magnitude) * horizon + 8;
-                if (speed >= MinRiderSpeed && (centre - rider).sqrMagnitude <= reach * reach)
+                if (speed >= MinRiderSpeed && target.velocity.magnitude >= FrontMinTargetSpeed && (centre - rider).sqrMagnitude <= reach * reach)
                     ttc = TimeToContact(target, rider, yaw, speed, model.yawRate, centre, axisForward, axisRight, half, horizon + FrontRearmMargin);
                 if (ttc < horizon)
                 {
@@ -141,7 +164,8 @@ namespace AIT.Riding
             float targetSpeed = target.velocity.magnitude;
             float lon = 0, lat = 0;
             if (target.vehicle && speed >= BlindMinRiderSpeed && targetSpeed >= BlindMinVehicleSpeed &&
-                Vector2.Dot(target.velocity / targetSpeed, forward) >= BlindSameDirection)
+                Vector2.Dot(target.velocity / targetSpeed, forward) >= BlindSameDirection &&
+                Vector2.Dot(target.velocity, forward) - speed >= BlindMinClosing)
             {
                 // Nearest point of the vehicle body to the rider, in the rider's frame.
                 var offset = rider - centre;

@@ -5,7 +5,6 @@ using UnityEngine.InputSystem.XR;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Readers;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
-using UnityEngine.XR.Interaction.Toolkit.Interactors.Visuals;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 
 namespace AIT.Riding
@@ -18,17 +17,37 @@ namespace AIT.Riding
         public IReadOnlyList<XRRayInteractor> Rays => rays;
         readonly List<XRRayInteractor> rays = new List<XRRayInteractor>();
         readonly List<InputAction> actions = new List<InputAction>();
-        Material lineMaterial;
+        // Ray and hit dot are drawn here, not by XRInteractorLineVisual: in the Player its hit
+        // landed behind the menu. The dot sits where the controller ray meets the menu plane.
+        // Yellow: XRI's UI raycast also reports a hit (hover/click works). Red: the ray is on
+        // the menu but XRI reports no UI hit, so a click would not register.
+        sealed class Pointer { public XRRayInteractor ray; public LineRenderer line; public Transform dot; public MeshRenderer dotRenderer; }
+        readonly List<Pointer> pointers = new List<Pointer>();
+        // Hit dot keeps a fixed angular size (~1.6°) whatever the distance; ray is 6 mm wide.
+        const float ReticleAngularSize = .028f, RayWidth = .006f, IdleRayLength = 1.5f;
+        static readonly Color UiHitColor = new Color(1, .85f, .2f), NoUiHitColor = new Color(1, .25f, .2f);
+        static readonly Color RayOnMenu = new Color(.2f, .9f, 1), RayIdle = new Color(.6f, .7f, .8f, .45f);
+        public RectTransform Menu { get; set; }
+        Camera uiCamera;
+        Material lineMaterial, reticleMaterial;
+        MaterialPropertyBlock dotColor;
+        readonly Vector3[] corners = new Vector3[4];
 
         public void Configure()
         {
             var module = GetComponent<XRUIInputModule>();
+            uiCamera = module.uiCamera;
             module.enableXRInput = true;
             module.enableMouseInput = module.enableTouchInput = module.enableGamepadInput = module.enableJoystickInput = false;
             module.trackedScrollDeltaMultiplier = .2f;
             var manager = gameObject.AddComponent<XRInteractionManager>();
-            lineMaterial = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-            lineMaterial.SetColor("_BaseColor", new Color(.2f, .9f, 1));
+            // The menu draws on top of the world (RideSetupUI.ApplyOverlayMaterial). The ray and
+            // its hit marker must draw after it, also ignoring depth, or the menu hides them and
+            // the ray looks as if it passes straight through the panel.
+            lineMaterial = OverlayMaterial(Color.white, 4001);
+            reticleMaterial = OverlayMaterial(Color.white, 4002);
+            dotColor = new MaterialPropertyBlock();
+            Application.onBeforeRender += Refresh;
             CreateRay("LeftHand", manager);
             CreateRay("RightHand", manager);
         }
@@ -59,26 +78,91 @@ namespace AIT.Riding
             scroll.inputAction.AddBinding(device + "/{Primary2DAxis}");
             actions.Add(scroll.inputAction);
             ray.uiScrollInput = scroll;
-            var line = obj.AddComponent<LineRenderer>(); line.sharedMaterial = lineMaterial;
-            var visual = obj.AddComponent<XRInteractorLineVisual>(); visual.lineWidth = .003f;
+            var line = obj.AddComponent<LineRenderer>();
+            line.sharedMaterial = lineMaterial; line.useWorldSpace = true; line.positionCount = 2;
+            line.startWidth = line.endWidth = RayWidth; line.numCapVertices = 2;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; line.receiveShadows = false;
+            var dot = CreateReticle(hand, transform);
+            pointers.Add(new Pointer { ray = ray, line = line, dot = dot.transform, dotRenderer = dot.GetComponent<MeshRenderer>() });
             rays.Add(ray); obj.SetActive(true);
+        }
+        static Material OverlayMaterial(Color color, int queue)
+        {
+            var material = new Material(Canvas.GetDefaultCanvasMaterial()) { name = "Ride UI ray (always on top)", color = color };
+            material.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);
+            material.renderQueue = queue;
+            return material;
+        }
+        // Dot at the hit point on the menu plane.
+        GameObject CreateReticle(string hand, Transform parent)
+        {
+            var dot = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            dot.name = hand + " UI hit point";
+            Destroy(dot.GetComponent<Collider>()); // must never block the ray itself
+            dot.layer = 2; dot.transform.SetParent(parent, false);
+            dot.transform.localScale = Vector3.one * .014f;
+            var renderer = dot.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = reticleMaterial;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            dot.SetActive(false);
+            return dot;
         }
         InputAction Action(string name, InputActionType type, string control)
         {
             var action = new InputAction(name, type, expectedControlType: control);
             actions.Add(action); return action;
         }
+        void LateUpdate() => Refresh();
+
+        // Runs after the poses are final (late update and again just before rendering).
+        void Refresh()
+        {
+            if (!uiCamera) uiCamera = Camera.main;
+            Plane plane = default;
+            bool hasMenu = Menu && Menu.gameObject.activeInHierarchy;
+            if (hasMenu)
+            {
+                Menu.GetWorldCorners(corners);
+                plane = new Plane(corners[0], corners[1], corners[2]);
+            }
+            foreach (var p in pointers)
+            {
+                if (!p.ray || !p.ray.gameObject.activeInHierarchy) { if (p.dot) p.dot.gameObject.SetActive(false); continue; }
+                var origin = p.ray.rayOriginTransform ? p.ray.rayOriginTransform : p.ray.transform;
+                var ray = new Ray(origin.position, origin.forward);
+                bool onMenu = false;
+                Vector3 end = ray.GetPoint(IdleRayLength);
+                if (hasMenu && plane.Raycast(ray, out float distance) && distance <= p.ray.maxRaycastDistance)
+                {
+                    Vector3 hit = ray.GetPoint(distance);
+                    onMenu = Menu.rect.Contains((Vector2)Menu.InverseTransformPoint(hit));
+                    if (onMenu) end = hit;
+                }
+                p.line.SetPosition(0, ray.origin);
+                p.line.SetPosition(1, end);
+                p.line.startColor = p.line.endColor = onMenu ? RayOnMenu : RayIdle;
+                p.dot.gameObject.SetActive(onMenu);
+                if (!onMenu) continue;
+                p.dot.position = end;
+                float eyeDistance = uiCamera ? Vector3.Distance(uiCamera.transform.position, end) : 1.3f;
+                p.dot.localScale = Vector3.one * Mathf.Max(.01f, eyeDistance * ReticleAngularSize);
+                dotColor.SetColor("_Color", p.ray.TryGetCurrentUIRaycastResult(out _) ? UiHitColor : NoUiHitColor);
+                p.dotRenderer.SetPropertyBlock(dotColor);
+            }
+        }
         public void SetMenuOpen(bool open)
         {
             foreach (var ray in rays) ray.gameObject.SetActive(open);
+            foreach (var p in pointers) if (p.dot) p.dot.gameObject.SetActive(false);
         }
         void OnDestroy()
         {
+            Application.onBeforeRender -= Refresh;
             // Disable consumers before releasing their embedded actions.
             foreach (var ray in rays) if (ray) ray.gameObject.SetActive(false);
             foreach (var action in actions) action.Dispose();
-            if (lineMaterial)
-            { if (Application.isPlaying) Destroy(lineMaterial); else DestroyImmediate(lineMaterial); }
+            foreach (var material in new[] { lineMaterial, reticleMaterial })
+                if (material) { if (Application.isPlaying) Destroy(material); else DestroyImmediate(material); }
         }
     }
 }

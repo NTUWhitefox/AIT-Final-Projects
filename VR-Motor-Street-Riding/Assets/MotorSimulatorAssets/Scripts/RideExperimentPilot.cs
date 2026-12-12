@@ -83,6 +83,7 @@ namespace AIT.Riding
         internal void ToggleMixed()
         {
             if (Engaged) return;
+            Condition = -1;
             MixedEnabled = !MixedEnabled;
             if (MixedEnabled) BlindSpotEnabled = false;
         }
@@ -90,6 +91,7 @@ namespace AIT.Riding
         internal void ToggleBlindSpot()
         {
             if (Engaged || !CanUseLeadBrake) return;
+            Condition = -1;
             BlindSpotEnabled = !BlindSpotEnabled;
             if (BlindSpotEnabled)
             {
@@ -98,6 +100,23 @@ namespace AIT.Riding
                 CurbMergeEnabled = false;
             }
         }
+
+        // Formal study condition (0 = tutorial, 1–5 per ExperimentDesign.md), or -1 for free piloting.
+        internal int Condition { get; private set; } = -1;
+
+        // Sets the event schedule of a formal condition: every condition runs the same mixed
+        // hazards (front events and the rear-side overtake); only navigation and haptics differ.
+        internal void ConfigureFormal(int condition, int seconds)
+        {
+            if (Engaged) Close("formal_reconfigure");
+            Condition = condition;
+            LimitSeconds = Math.Max(DurationStep, seconds);
+            MixedEnabled = CanUseLeadBrake;
+            BlindSpotEnabled = LeadBrakeEnabled = CurbMergeEnabled = false;
+            DebugEnabled = false;
+        }
+
+        internal void ClearFormal() { if (!Engaged) Condition = -1; }
 
         internal void ToggleDebug()
         {
@@ -161,7 +180,9 @@ namespace AIT.Riding
             if (traffic) traffic.ApplyBackgroundTraffic(session.Settings.backgroundTrafficPercent);
             var plan = UsesRoute ? session.Navigation.Selected : null;
             string routeLength = UsesRoute ? FormattableString.Invariant($";planned_m={session.Navigation.Selected.Length:F1}") : "";
-            session.Emit("study_pilot_start", $"{Info};max_active_s={LimitSeconds};debug={DebugEnabled};background_traffic={session.Settings.backgroundTrafficPercent}{routeLength}");
+            var s = session.Settings;
+            session.Emit("study_pilot_start", $"{Info};max_active_s={LimitSeconds};debug={DebugEnabled};background_traffic={s.backgroundTrafficPercent}" +
+                $";haptic_turn={s.hapticTurnCues};haptic_front={s.hapticFrontCues};haptic_blind_spot={s.hapticBlindSpotCues}{routeLength}");
             LogRiderDynamics();
             leadBrake?.Start(run, LimitSeconds, MixedEnabled, curbMerge);
             curbMerge?.Start(run, plan, MixedEnabled, UsesRoute && session.Navigation.Rolling);
@@ -310,7 +331,7 @@ namespace AIT.Riding
             phase = Phase.Closed;
         }
 
-        string Info => $"run={run};mode={(UsesRoute ? session.Navigation.Rolling ? "rolling_phone" : "fixed_phone" : "timed_free")};route={route};scenario={Scenario}";
+        string Info => $"run={run};condition={Condition};mode={(UsesRoute ? session.Navigation.Rolling ? "rolling_phone" : "fixed_phone" : "timed_free")};route={route};scenario={Scenario}";
         string Scenario => BlindSpotEnabled ? "blind_spot_pilot" : MixedEnabled ? "mixed_hazards" :
             leadBrake != null ? "lead_brake_pilot" : curbMerge != null ? "curb_merge_pilot" : "background_only";
     }

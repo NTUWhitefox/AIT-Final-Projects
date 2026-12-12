@@ -124,6 +124,14 @@ namespace AIT.Riding
         static double SampleAge(Sample s)
             => s.count == 0 ? double.PositiveInfinity : (Stopwatch.GetTimestamp() - s.ticks) / (double)Stopwatch.Frequency;
 
+        // GP14 button (8th field, main.py button_held): 1 while held. Holding it is the rider
+        // pushing backwards with the feet: full reverse command, no throttle needed; the
+        // model's reverse speed cap and acceleration limit it, and release rolls out.
+        // (main_toggle_backup.py on the Pico is the older firmware whose field toggled.)
+        int lastButton = -1;
+        public int Pushes { get; private set; }
+        public bool Pushing { get; private set; }
+
         public override RideInputFrame ReadInput()
         {
             var frame = new RideInputFrame();
@@ -137,8 +145,17 @@ namespace AIT.Riding
             frame.connected = true;
             frame.directSteering = true;
             frame.sampleTime = Time.realtimeSinceStartup - (float)age;
-            frame.throttle = age > ThrottleCutSeconds ? 0 :
+            float lever = age > ThrottleCutSeconds ? 0 :
                 MapLever(s.throttleVolts, settings.throttleVoltsReleased, settings.throttleVoltsFull, settings.throttleDeadbandVolts);
+            if (s.buttonState >= 0)
+            {
+                if (s.buttonState == 1 && lastButton == 0) Pushes++;
+                lastButton = s.buttonState;
+            }
+            // Like the throttle, a stale sample never keeps the scooter moving.
+            Pushing = s.buttonState == 1 && age <= ThrottleCutSeconds;
+            frame.throttle = lever;
+            frame.reverse = Pushing ? 1 : 0;
             frame.brake = MapLever(s.brakeVolts, settings.brakeVoltsReleased, settings.brakeVoltsFull, settings.brakeDeadbandVolts);
             frame.steering = MapSteering(heldSteering, settings, Speed);
             return frame;
@@ -155,7 +172,8 @@ namespace AIT.Riding
                 ? $"把手 {RelativeSteeringDegrees(s.steeringDegrees, settings):+0.0;-0.0}° → 車輪 {WheelDegrees(s.steeringDegrees, settings):+0.0;-0.0}°"
                 : "轉向感測失效";
             string gaps = dropouts == 0 ? "" : $"　中斷 {dropouts} 次（最長 {longestDropout:0.00} s）";
-            return $"{link}{gaps}\n油門 {s.throttleVolts:0.000} V → {t:0.00}　煞車 {s.brakeVolts:0.000} V → {b:0.00}　{steer}";
+            string gear = s.buttonState < 0 ? "" : $"　後蹬鍵 {(s.buttonState == 1 ? "按住（後退）" : "放開")}　共 {Pushes} 次";
+            return $"{link}{gaps}{gear}\n油門 {s.throttleVolts:0.000} V → {t:0.00}　煞車 {s.brakeVolts:0.000} V → {b:0.00}　{steer}";
         }
 
         void Update()
