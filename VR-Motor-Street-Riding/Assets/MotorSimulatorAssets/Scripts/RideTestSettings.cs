@@ -38,7 +38,7 @@ namespace AIT.Riding
         // Front warning when the predicted time to contact drops below this.
         [Range(.8f, 4)] public float hapticFrontTtcSeconds = 2;
         // Turn cue when the next route turn is this many metres ahead.
-        [Range(5, 150)] public float hapticTurnCueMetres = 20;
+        [Range(5, 150)] public float hapticTurnCueMetres = 15;
         // Rear-side zone in the rider's frame: from `behind` metres back to `ahead` metres
         // forward, between `inner` and `outer` metres to either side (nearest vehicle point).
         [Range(1, 20)] public float hapticBlindSpotBehindMetres = 5;
@@ -53,7 +53,7 @@ namespace AIT.Riding
         [HideInInspector] public Vector3 sectionSpeedCapsKph = new Vector3(20, 30, 40);
         // Full-throttle launch acceleration; held up to fullTorqueSpeedKph, then
         // constant drive power (acceleration falls as 1/speed).
-        [Min(0.1f)] public float acceleration = 1.8f;
+        [Min(0.1f)] public float acceleration = 2.2f;
         [Min(1)] public float fullTorqueSpeedKph = 25;
         [Min(0.1f)] public float brakingDeceleration = 4;
         [Min(0)] public float coastingDeceleration = 0.25f;
@@ -73,7 +73,7 @@ namespace AIT.Riding
         [Range(-60, 60)] public float desktopLookPitch = 18;
         [Range(-180, 180)] public float desktopLookYaw;
         [Header("Visual condition; change only while paused")]
-        public RideComfortMode comfortMode = RideComfortMode.StableHorizon;
+        public RideComfortMode comfortMode = RideComfortMode.UprightVehicle;
         [Range(0, 30)] public float maximumBodyLeanDegrees = 18;
         [Range(0, 0.5f)] public float cameraLeanGain = 0.2f;
         [Range(0, 8)] public float maximumCameraLeanDegrees = 3;
@@ -85,7 +85,7 @@ namespace AIT.Riding
 
         [Header("Navigation")]
         public bool phoneInFreeRide;
-        public bool navigationHeadingUp;
+        public bool navigationHeadingUp = true;
         public RidePhoneSide navigationPhoneSide;
 
         [Header("Forward obstacle pilot")]
@@ -95,7 +95,7 @@ namespace AIT.Riding
         public bool mixedEventsOn = true;
         [Range(3, 20)] public int mixedEventsPerFiveMinutes = 10;
         // Share of the baked background fleet that drives during a pilot ride; the rest stay parked out of play.
-        [Range(30, 100)] public int backgroundTrafficPercent = 100;
+        [Range(30, 100)] public int backgroundTrafficPercent = 70;
 
         [Header("Logging (local; no network transmission)")]
         [Range(1, 90)] public int telemetryHz = 20;

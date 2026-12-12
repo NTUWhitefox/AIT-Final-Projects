@@ -21,7 +21,7 @@ MonoBehaviour:
   maximumSpeedKph: 40
   overrideSectionSpeedCaps: 0
   sectionSpeedCapsKph: {x: 20, y: 30, z: 40}
-  acceleration: 1.8
+  acceleration: 2.2
   brakingDeceleration: 4
   coastingDeceleration: 0.25
   quadraticDrag: 0.003
@@ -37,7 +37,7 @@ MonoBehaviour:
   seatedEyePosition: {x: 0, y: 1.38, z: -0.28}
   desktopLookPitch: 8
   desktopLookYaw: 0
-  comfortMode: 0
+  comfortMode: 1
   maximumBodyLeanDegrees: 18
   cameraLeanGain: 0.2
   maximumCameraLeanDegrees: 3

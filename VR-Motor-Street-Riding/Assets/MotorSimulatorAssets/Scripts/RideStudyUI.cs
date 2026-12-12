@@ -58,6 +58,10 @@ namespace AIT.Riding
             public Action activate;
             public int lines = 1;
             public bool live;
+            public string tag;                 // names the value a diagram should highlight
+            public Action<RectTransform> draw; // diagram row: drawn instead of text
+            public float height;
+            public RectTransform rect;
             public Text view;
             public Image back;
             public bool Selectable => adjust != null || activate != null;
@@ -433,7 +437,7 @@ namespace AIT.Riding
             AddRow(() => "── 視角與暈眩（改完選「繼續騎行」，問受試者感覺）──");
             ComfortRows();
             AddRow(() => "設定（其他項目）", activate: () => ChangePage(Page.Settings));
-            AddRow(() => "結束試乘，進入正式實驗", activate: EndPractice);
+            AddRow(() => "結束試乘", activate: EndPractice);
         }
 
         void ComfortRows()
@@ -555,32 +559,109 @@ namespace AIT.Riding
                 adjust: d => settings.navigationPhoneSide = settings.navigationPhoneSide == RidePhoneSide.Left ? RidePhoneSide.Right : RidePhoneSide.Left);
             AddRow(() => $"自由騎行也顯示手機地圖　{OnOff(settings.phoneInFreeRide)}", adjust: d => settings.phoneInFreeRide = !settings.phoneInFreeRide);
             AddRow(() => $"轉向震動在路口前　{settings.hapticTurnCueMetres:0} m 發出",
-                adjust: d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150));
+                adjust: d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150), tag: "turn");
+            AddDiagram(230, DrawTurnCue);
             AddRow(() => "導航條件（2、3、5）會自動顯示手機；自由騎行條件（1、4）不顯示。", lines: 2);
+        }
+
+        // ---- Diagrams (top-down, rider heading up; 1 Unity unit = 1 m) ----
+        Image Box(Transform parent, Vector2 centre, Vector2 size, Color color)
+        {
+            var image = Rect("Box", parent, centre, size).gameObject.AddComponent<Image>();
+            image.color = color;
+            image.raycastTarget = false;
+            return image;
+        }
+
+        Text Note(Transform parent, string value, Vector2 position, Vector2 size, int fontSize, Color color, TextAnchor anchor = TextAnchor.MiddleLeft)
+        {
+            var text = Label(parent, value, position, size, fontSize);
+            text.color = color;
+            text.alignment = anchor;
+            return text;
+        }
+
+        static readonly Color Road = new(.2f, .22f, .25f), Marking = new(.85f, .85f, .8f), Self = new(.45f, .75f, 1),
+            Other = new(.7f, .7f, .7f), Zone = new(1, .55f, .15f, .35f), ZoneHot = new(1, .7f, .25f, .6f),
+            Ink = new(.85f, .9f, .95f), Hot = new(1, .85f, .3f);
+
+        void DrawScooter(Transform parent, Vector2 centre, float scale, Color color, string label)
+        {
+            Box(parent, centre, new Vector2(.77f * scale, 1.9f * scale), color);
+            Box(parent, centre + new Vector2(0, .75f * scale), new Vector2(.5f * scale, .25f * scale), Color.white); // headlight end
+            if (label.Length > 0) Note(parent, label, centre + new Vector2(0, -1.1f * scale - 10), new Vector2(120, 22), 18, Ink, TextAnchor.MiddleCenter);
+        }
+
+        void DrawTurnCue(RectTransform area)
+        {
+            var s = session.Settings;
+            float h = area.sizeDelta.y, w = area.sizeDelta.x;
+            float metres = s.hapticTurnCueMetres + 6;            // scooter sits 6 m below the cue point
+            float scale = (h - 50) / Mathf.Max(12, metres + 6);   // junction near the top
+            float bottom = -h / 2 + 12, junction = bottom + (metres + 3) * scale;
+            Box(area, new Vector2(0, (bottom + junction) / 2 + 20), new Vector2(3.2f * scale, junction - bottom + 40), Road);
+            Box(area, new Vector2(0, junction + 1.6f * scale), new Vector2(w - 40, 3.2f * scale), Road);                // cross street
+            Box(area, new Vector2(0, junction), new Vector2(3.2f * scale, 3), Marking);                              // stop line
+            float scooterY = bottom + 1 * scale;
+            DrawScooter(area, new Vector2(0, scooterY), scale, Self, "");
+            float cueY = junction - s.hapticTurnCueMetres * scale;
+            bool hot = SelectedTag == "turn";
+            Box(area, new Vector2(0, cueY), new Vector2(3.2f * scale + 24, 3), hot ? Hot : Ink);
+            Note(area, $"◀ 到這裡把手開始震動（路口前 {s.hapticTurnCueMetres:0} m）", new Vector2(w / 4 + 10, cueY), new Vector2(w / 2 - 20, 24), 20, hot ? Hot : Ink);
+            Note(area, "路口（要轉彎的地方）", new Vector2(-w / 4 - 10, junction + 1.6f * scale), new Vector2(w / 2 - 20, 24), 20, Ink, TextAnchor.MiddleRight);
+            Note(area, "俯視圖，受試者往上騎。左轉左邊震、右轉右邊震，到路口前每隔幾秒重複。", new Vector2(0, -h / 2 + 12), new Vector2(w - 20, 22), 17, new Color(.65f, .72f, .8f), TextAnchor.MiddleCenter);
+        }
+
+        void DrawRearZones(RectTransform area)
+        {
+            var s = session.Settings;
+            float h = area.sizeDelta.y, w = area.sizeDelta.x;
+            float behind = s.hapticBlindSpotBehindMetres, ahead = s.hapticBlindSpotAheadMetres;
+            float inner = s.hapticBlindSpotInnerMetres, outer = s.hapticBlindSpotOuterMetres;
+            float scale = Mathf.Min(30, (h - 90) / Mathf.Max(4, behind + ahead + 1.5f));
+            float originY = -h / 2 + 58 + behind * scale;        // the rider; zone bottoms stay inside the area
+            var origin = new Vector2(0, originY);
+            Box(area, new Vector2(0, 0), new Vector2(2 * outer * scale + 3.2f * scale, h - 24), Road);
+            string tag = SelectedTag;
+            bool zoneHot = tag == "behind" || tag == "ahead" || tag == "inner" || tag == "outer";
+            float zoneWidth = (outer - inner) * scale, zoneHeight = (behind + ahead) * scale;
+            float zoneX = (inner + outer) / 2 * scale, zoneY = originY + (ahead - behind) / 2 * scale;
+            foreach (int side in new[] { -1, 1 })
+                Box(area, new Vector2(side * zoneX, zoneY), new Vector2(zoneWidth, zoneHeight), zoneHot ? ZoneHot : Zone);
+            DrawScooter(area, origin, scale, Self, "受試者");
+            // An overtaking scooter inside the right zone, nose level with the rider's rear wheel.
+            DrawScooter(area, new Vector2(zoneX, originY - Mathf.Min(behind, 2.2f) * scale * .5f), scale * .9f, Other, "來車 ↑");
+            Color C(string key) => tag == key ? Hot : Ink;
+            float right = outer * scale + 12;
+            Note(area, $"往後 {behind:0.0} m", new Vector2(right + 90, originY - behind * scale / 2), new Vector2(180, 24), 20, C("behind"));
+            Note(area, $"往前 {ahead:0.0} m", new Vector2(right + 90, originY + ahead * scale / 2 + 2), new Vector2(180, 24), 20, C("ahead"));
+            Note(area, $"離車身最近 {inner:0.0} m", new Vector2(-right - 90, originY + ahead * scale + 16), new Vector2(180, 24), 20, C("inner"), TextAnchor.MiddleRight);
+            Note(area, $"離車身最遠 {outer:0.0} m", new Vector2(-right - 90, originY - behind * scale - 16), new Vector2(180, 24), 20, C("outer"), TextAnchor.MiddleRight);
+            Note(area, $"前方：預計 {s.hapticFrontTtcSeconds:0.0} 秒內會撞上前車就震", new Vector2(-w / 2 + 230, h / 2 - 16), new Vector2(440, 24), 20, C("ttc"));
+            Note(area, "橘色＝側後警示範圍：同向、比受試者快的車進到這裡，那一側的把手就震", new Vector2(0, -h / 2 + 12), new Vector2(w - 20, 22), 17, new Color(.65f, .72f, .8f), TextAnchor.MiddleCenter);
         }
 
         void BuildHaptics()
         {
             var settings = session.Settings;
             AddRow(() => "返回", activate: () => ChangePage(Page.Settings));
-            AddRow(() => "三種提示的開關由正式條件自動設定；這裡只決定試乘以外的手動測試狀態。", lines: 2);
-            AddRow(() => $"導航左右轉提示　{OnOff(settings.hapticTurnCues)}", adjust: d => settings.hapticTurnCues = !settings.hapticTurnCues);
-            AddRow(() => $"前方障礙警示　{OnOff(settings.hapticFrontCues)}", adjust: d => settings.hapticFrontCues = !settings.hapticFrontCues);
-            AddRow(() => $"左右後方來車警示　{OnOff(settings.hapticBlindSpotCues)}", adjust: d => settings.hapticBlindSpotCues = !settings.hapticBlindSpotCues);
-            AddRow(() => $"前方警示門檻　預計 {settings.hapticFrontTtcSeconds:0.0} 秒內會撞上就震",
-                adjust: d => settings.hapticFrontTtcSeconds = Mathf.Clamp(Mathf.Round(settings.hapticFrontTtcSeconds * 10 + d) / 10, .8f, 4));
-            AddRow(() => $"轉向提示距離路口　{settings.hapticTurnCueMetres:0} m",
-                adjust: d => settings.hapticTurnCueMetres = Mathf.Clamp(settings.hapticTurnCueMetres + d * 5, 5, 150));
+            AddDiagram(290, DrawRearZones);
+            AddRow(() => $"導航左右轉提示　{OnOff(settings.hapticTurnCues)}　（正式條件會自動設定）", adjust: d => settings.hapticTurnCues = !settings.hapticTurnCues);
+            AddRow(() => $"前方障礙警示　{OnOff(settings.hapticFrontCues)}　（正式條件會自動設定）", adjust: d => settings.hapticFrontCues = !settings.hapticFrontCues);
+            AddRow(() => $"左右後方來車警示　{OnOff(settings.hapticBlindSpotCues)}　（正式條件會自動設定）", adjust: d => settings.hapticBlindSpotCues = !settings.hapticBlindSpotCues);
+            AddRow(() => $"前方警示提早多久　預計 {settings.hapticFrontTtcSeconds:0.0} 秒內會撞上就震",
+                adjust: d => settings.hapticFrontTtcSeconds = Mathf.Clamp(Mathf.Round(settings.hapticFrontTtcSeconds * 10 + d) / 10, .8f, 4), tag: "ttc");
             AddRow(() => $"側後警示範圍　往後 {settings.hapticBlindSpotBehindMetres:0.0} m",
-                adjust: d => settings.hapticBlindSpotBehindMetres = Mathf.Clamp(settings.hapticBlindSpotBehindMetres + d * .5f, 1, 20));
+                adjust: d => settings.hapticBlindSpotBehindMetres = Mathf.Clamp(settings.hapticBlindSpotBehindMetres + d * .5f, 1, 20), tag: "behind");
             AddRow(() => $"側後警示範圍　往前 {settings.hapticBlindSpotAheadMetres:0.0} m",
-                adjust: d => settings.hapticBlindSpotAheadMetres = Mathf.Clamp(settings.hapticBlindSpotAheadMetres + d * .5f, 0, 4));
+                adjust: d => settings.hapticBlindSpotAheadMetres = Mathf.Clamp(settings.hapticBlindSpotAheadMetres + d * .5f, 0, 4), tag: "ahead");
             AddRow(() => $"側後警示範圍　離車身最近 {settings.hapticBlindSpotInnerMetres:0.0} m",
                 adjust: d => settings.hapticBlindSpotInnerMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotInnerMetres * 10 + d) / 10, 0,
-                    settings.hapticBlindSpotOuterMetres - .2f));
+                    settings.hapticBlindSpotOuterMetres - .2f), tag: "inner");
             AddRow(() => $"側後警示範圍　離車身最遠 {settings.hapticBlindSpotOuterMetres:0.0} m",
                 adjust: d => settings.hapticBlindSpotOuterMetres = Mathf.Clamp(Mathf.Round(settings.hapticBlindSpotOuterMetres * 10 + d * 2) / 10,
-                    Mathf.Max(1, settings.hapticBlindSpotInnerMetres + .2f), 6));
+                    Mathf.Max(1, settings.hapticBlindSpotInnerMetres + .2f), 6), tag: "outer");
+            AddRow(() => "轉向震動在路口前幾公尺發出，在「導航與手機」頁調。");
         }
 
         void BuildHapticTest()
@@ -761,11 +842,27 @@ namespace AIT.Riding
             UpdateCountdown();
         }
 
-        Row AddRow(Func<string> text, Action<int> adjust = null, Action activate = null, int lines = 1, bool live = false)
+        Row AddRow(Func<string> text, Action<int> adjust = null, Action activate = null, int lines = 1, bool live = false, string tag = null)
         {
-            var row = new Row { text = text, adjust = adjust, activate = activate, lines = lines, live = live };
+            var row = new Row { text = text, adjust = adjust, activate = activate, lines = lines, live = live, tag = tag };
             rows.Add(row);
             return row;
+        }
+
+        void AddDiagram(float height, Action<RectTransform> draw) => rows.Add(new Row { draw = draw, height = height });
+
+        string SelectedTag => selected >= 0 && selected < rows.Count ? rows[selected].tag : null;
+
+        void Redraw(Row row)
+        {
+            if (!row.rect) return;
+            for (int i = row.rect.childCount - 1; i >= 0; i--)
+            {
+                var child = row.rect.GetChild(i);
+                child.gameObject.SetActive(false);
+                Destroy(child.gameObject);
+            }
+            row.draw(row.rect);
         }
 
         void Layout()
@@ -774,6 +871,13 @@ namespace AIT.Riding
             float y = 375;
             foreach (var row in rows)
             {
+                if (row.draw != null)
+                {
+                    row.rect = Rect("Diagram", listRoot, new Vector2(0, y - row.height / 2), new Vector2(900, row.height));
+                    Redraw(row);
+                    y -= row.height + gap;
+                    continue;
+                }
                 float height = rowHeight + (row.lines - 1) * lineHeight;
                 var rect = Rect("Row", listRoot, new Vector2(0, y - height / 2), new Vector2(900, height));
                 row.back = rect.gameObject.AddComponent<Image>();
@@ -789,6 +893,7 @@ namespace AIT.Riding
             for (int i = 0; i < rows.Count; i++)
             {
                 var row = rows[i];
+                if (row.draw != null) { Redraw(row); continue; }
                 if (!row.view) continue;
                 row.view.text = row.text();
                 bool current = i == selected;
