@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 
 namespace AIT.Riding
@@ -106,6 +107,12 @@ namespace AIT.Riding
         // what the forced encounter is waiting for, rider speed, run progress.
         Canvas helperCanvas;
         Text helperText;
+        // VR only: the panel floats in front of the rider's head, so the PC window gets its own
+        // copy (a camera that sees only the panel, shown on the right of the PC window). The
+        // helper can read and drive the panel whichever way the rider is looking.
+        Camera pcCamera;
+        RenderTexture pcTexture;
+        Canvas pcCanvas;
         // Visual stand-in for haptic cues (no handlebar attached): left / front / right slots.
         Canvas cueCanvas;
         readonly Text[] cueSlots = new Text[3];
@@ -124,6 +131,7 @@ namespace AIT.Riding
             BuildHud();
             BuildCueHud();
             BuildHelperHud();
+            BuildPcCopy();
             forced = new RideStudyForcedEvents(session, session.districtMap ? session.districtMap.GetComponentInChildren<DistrictTrafficFlow>() : null);
             if (session.Haptics) session.Haptics.CueShown += OnCueShown;
             runLog = new RideStudyRunLog(session);
@@ -338,6 +346,7 @@ namespace AIT.Riding
             canvas.gameObject.SetActive(true);
             Rebuild();
             PositionPanel();
+            ShowPcCopy(true);
         }
 
         public void Close()
@@ -346,6 +355,7 @@ namespace AIT.Riding
             countdownEnds = -1;
             HoldPico(false);
             if (canvas) canvas.gameObject.SetActive(false);
+            ShowPcCopy(false);
         }
 
         // ---- Input ----
@@ -390,6 +400,7 @@ namespace AIT.Riding
             if (!IsOpen) return;
             if (overlayDirty) ApplyOverlayMaterial();
             if (!anchored && session.HeadTracked) PositionPanel();
+            AimPcCamera();
             if (Time.unscaledTime >= nextStatus)
             {
                 nextStatus = Time.unscaledTime + .1f;
@@ -1258,6 +1269,69 @@ namespace AIT.Riding
             helperCanvas.enabled = false;
         }
 
+        void BuildPcCopy()
+        {
+            if (session.Display.Mode != RideDisplayMode.VR) return;
+            pcTexture = new RenderTexture(1024, 1024, 16, RenderTextureFormat.ARGB32) { name = "Study panel (PC copy)", antiAliasing = 2 };
+            pcTexture.Create();
+            var eye = new GameObject("Study panel PC camera");
+            eye.transform.SetParent(transform, false);
+            pcCamera = eye.AddComponent<Camera>();
+            pcCamera.enabled = false;
+            pcCamera.orthographic = true;
+            pcCamera.orthographicSize = 480 * .0012f; // half the panel height (960 units at 0.0012 m)
+            pcCamera.aspect = 1;
+            pcCamera.nearClipPlane = .01f;
+            pcCamera.farClipPlane = .1f; // a thin slab around the panel: nothing else on its layer gets in
+            pcCamera.cullingMask = 1 << 2;
+            pcCamera.clearFlags = CameraClearFlags.SolidColor;
+            pcCamera.backgroundColor = new Color(.035f, .05f, .07f, 1);
+            pcCamera.depth = -20;
+            pcCamera.stereoTargetEye = StereoTargetEyeMask.None;
+            pcCamera.targetTexture = pcTexture;
+            var data = pcCamera.GetUniversalAdditionalCameraData();
+            data.allowXRRendering = false;
+            data.renderPostProcessing = false;
+            data.renderShadows = false;
+
+            var root = Rect("Study panel (PC window copy)", null, Vector2.zero, new Vector2(10, 10));
+            pcCanvas = root.gameObject.AddComponent<Canvas>();
+            pcCanvas.renderMode = RenderMode.ScreenSpaceOverlay; // never reaches the headset
+            pcCanvas.sortingOrder = 58;
+            var scaler = root.gameObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1440, 810);
+            scaler.matchWidthOrHeight = 1;
+            var frame = Rect("Frame", root, Vector2.zero, new Vector2(700, 736));
+            frame.anchorMin = frame.anchorMax = frame.pivot = new Vector2(1, .5f);
+            frame.anchoredPosition = new Vector2(-12, -14);
+            var back = frame.gameObject.AddComponent<Image>();
+            back.color = new Color(.1f, .08f, .02f, .95f);
+            back.raycastTarget = false;
+            var caption = Label(frame, "頭盔裡的面板（電腦副本，受試者看到的是同一個）", new Vector2(0, 346), new Vector2(680, 30), 17);
+            caption.color = new Color(1, .85f, .45f);
+            var image = Rect("Panel image", frame, new Vector2(0, -16), new Vector2(690, 690)).gameObject.AddComponent<RawImage>();
+            image.texture = pcTexture;
+            image.raycastTarget = false;
+            pcCanvas.enabled = false;
+        }
+
+        void ShowPcCopy(bool show)
+        {
+            if (!pcCamera) return;
+            if (show) AimPcCamera();
+            pcCamera.enabled = show;
+            pcCanvas.enabled = show;
+        }
+
+        // The capture camera sits just in front of the panel, looking at it head-on.
+        void AimPcCamera()
+        {
+            if (!pcCamera || !canvas) return;
+            var panelPose = canvas.transform;
+            pcCamera.transform.SetPositionAndRotation(panelPose.position - panelPose.forward * .05f, panelPose.rotation);
+        }
+
         void UpdateHelperHud()
         {
             if (!helperCanvas || Time.unscaledTime < nextHelper) return;
@@ -1319,6 +1393,9 @@ namespace AIT.Riding
             if (hudCanvas) Destroy(hudCanvas.gameObject);
             if (cueCanvas) Destroy(cueCanvas.gameObject);
             if (helperCanvas) Destroy(helperCanvas.gameObject);
+            if (pcCanvas) Destroy(pcCanvas.gameObject);
+            if (pcCamera) { pcCamera.targetTexture = null; Destroy(pcCamera.gameObject); }
+            if (pcTexture) { pcTexture.Release(); Destroy(pcTexture); }
             if (session && session.Haptics) session.Haptics.CueShown -= OnCueShown;
             runLog?.Dispose();
             if (overlayMaterial) Destroy(overlayMaterial);
